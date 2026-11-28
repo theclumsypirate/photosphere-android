@@ -4,8 +4,8 @@ name: build-debug
 # device can be tested against without a local Android SDK: download, unzip,
 # `adb install`. Runs only manually or on pull requests, never on push.
 #
-# The Gradle output is also written to the run summary and to a log artifact,
-# because the run page alone is hard to read when the build is long.
+# The Gradle output is also written to a log artifact, so the full transcript
+# stays downloadable without cluttering the run summary.
 on:
   pull_request:
   workflow_dispatch:
@@ -23,14 +23,8 @@ jobs:
     steps:
       - name: Start
         run: |
-          {
-            echo "# Debug build ${{ github.run_number }}"
-            echo
-            echo "- started $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "- commit ${{ github.sha }}"
-            echo "- actor ${{ github.actor }}"
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "Debug build ${{ github.run_number }} started, see the summary for the result."
+          echo "Debug build ${{ github.run_number }} started at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "commit ${{ github.sha }} by ${{ github.actor }}"
 
       - uses: actions/checkout@v4
 
@@ -62,26 +56,6 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew :app:assembleDebug -PonlyAbi=arm64-v8a 2>&1 | tee "$BUILD_LOG"
-
-      - name: Write the summary
-        if: success()
-        shell: bash
-        run: |
-          set -euo pipefail
-          {
-            echo
-            echo "### APK"
-            echo
-            for apk in app/build/outputs/apk/debug/*arm64-v8a*.apk; do
-              echo "- $(basename "$apk") ($(du -h "$apk" | cut -f1))"
-            done
-            echo
-            echo "### Build log, the last lines"
-            echo
-            echo '```'
-            tail -n 25 "$BUILD_LOG" 2>/dev/null || echo "(no log)"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
