@@ -14,11 +14,9 @@ name: release-signed
 #   A run that is cancelled or fails therefore leaves no tag and consumes no
 #   version number.
 #
-#   Everything the run prints is written to the run summary, where the
-#   browser shows it without a download. The job log alone is not enough,
-#   because a run that dies during a long Gradle build is exactly the run
-#   whose tail nobody can read. The release itself carries the APK files and
-#   no text at all.
+#   The run prints only the normal Gradle output in the job log. No run
+#   summary is written. The release itself carries the APK files and no text
+#   at all.
 on:
   workflow_dispatch:
     inputs:
@@ -68,20 +66,8 @@ jobs:
       # a blank panel while the build is still going.
       - name: Start
         run: |
-          # No add-mask here on purpose. A value that comes from the secret
-          # store is already masked by GitHub when the step is expanded, so
-          # the runner would receive the mask itself and reject it. The real
-          # risk is the log that goes into the run summary: that one is a
-          # file, not a log line, so it is scrubbed before it is used.
-          {
-            echo "# Release run ${{ github.run_number }}"
-            echo
-            echo "- started $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "- commit ${{ github.sha }}"
-            echo "- actor ${{ github.actor }}"
-            echo "- type ${{ inputs.release_type }}"
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "Release run ${{ github.run_number }} started, see the summary for the result."
+          echo "Release run ${{ github.run_number }} started at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "commit ${{ github.sha }} by ${{ github.actor }}, type ${{ inputs.release_type }}"
 
       - uses: actions/checkout@v4
         with:
@@ -258,7 +244,6 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.version.outputs.name }}"
           FILES=""
-          SIZES=""
           for ABI in arm64-v8a armeabi-v7a; do
             SRC_APK="$(ls app/build/outputs/apk/release/*${ABI}*.apk | head -1)"
             APK="photosphere_android_v${VERSION}_${ABI}.apk"
@@ -270,48 +255,10 @@ jobs:
               exit 1
             fi
             FILES="${FILES}${APK}"$'\n'
-            SIZES="${SIZES}- ${APK} (${SIZE})"$'\n'
           done
           echo "apks<<EOF" >> "$GITHUB_OUTPUT"
           printf '%s' "$FILES" >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
-          # The run summary, where the browser shows what the build did. The
-          # log is scrubbed of the secrets first: GitHub masks a secret in
-          # the log it shows, but a file is not a log line.
-          python3 - <<'PY'
-          import os
-
-          names = ("KEYSTORE_PASSWORD", "KEY_PASSWORD", "KEY_ALIAS",
-                   "KEYSTORE_BASE64", "KEYSTORE_PATH")
-          secrets = [os.environ.get(name, "") for name in names]
-          try:
-              with open(os.environ.get("BUILD_LOG", "build.log"),
-                        encoding="utf-8", errors="replace") as fh:
-                  lines = fh.readlines()
-          except OSError:
-              lines = []
-          clean = []
-          for line in lines:
-              for secret in secrets:
-                  if secret:
-                      line = line.replace(secret, "***")
-              clean.append(line)
-          with open("build-tail.txt", "w", encoding="utf-8") as fh:
-              fh.writelines(clean[-60:] if clean else ["(no log)\n"])
-          print("scrubbed %d log lines" % len(clean))
-          PY
-          {
-            echo
-            echo "### Files"
-            echo
-            echo "$SIZES"
-            echo
-            echo "### Build log, the last lines"
-            echo
-            echo '```'
-            cat build-tail.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
 
       # Only now, with a built and signed APK in hand, does the version get
       # committed and tagged. Before this point a cancelled run leaves
