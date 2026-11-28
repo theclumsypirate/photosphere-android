@@ -5,6 +5,7 @@ import com.n30dyn4m1c.photosphere.util.Logging
 import org.opencv.android.Utils
 import org.opencv.calib3d.Calib3d
 import org.opencv.core.CvType
+import org.opencv.core.DMatch
 import org.opencv.core.Mat
 import org.opencv.core.MatOfDMatch
 import org.opencv.core.MatOfKeyPoint
@@ -59,22 +60,28 @@ internal class DebugVisualRotation {
                 return null
             }
 
-            val knn = MatOfDMatch()
+            val knn = mutableListOf<MatOfDMatch>()
             matcher.knnMatch(descriptors, previousDescriptors, knn, 2)
             val currentPoints = keypoints.toArray()
             val previousPoints = previous.toArray()
-            val good = knn.toArray().filter { pair ->
-                pair.size == 2 && pair[0].distance < RATIO * pair[1].distance
-            }.filter { pair ->
-                pair[0].queryIdx < currentPoints.size && pair[0].trainIdx < previousPoints.size
+            val good = mutableListOf<DMatch>()
+            knn.forEach { matchesForOnePoint ->
+                val pair = matchesForOnePoint.toArray()
+                if (pair.size != 2) return@forEach
+                if (pair[0].distance >= RATIO * pair[1].distance) return@forEach
+                if (pair[0].queryIdx >= currentPoints.size ||
+                    pair[0].trainIdx >= previousPoints.size
+                ) return@forEach
+                good += pair[0]
             }
+            knn.forEach { it.release() }
             if (good.size < MIN_INLIERS) {
                 store(gray, keypoints, descriptors)
                 return null
             }
 
-            val from = MatOfPoint2f(*good.map { currentPoints[it[0].queryIdx].pt }.toTypedArray())
-            val to = MatOfPoint2f(*good.map { previousPoints[it[0].trainIdx].pt }.toTypedArray())
+            val from = MatOfPoint2f(*good.map { currentPoints[it.queryIdx].pt }.toTypedArray())
+            val to = MatOfPoint2f(*good.map { previousPoints[it.trainIdx].pt }.toTypedArray())
             val homography = Calib3d.findHomography(from, to, Calib3d.RANSAC, RANSAC_PIXELS)
             from.release(); to.release()
             if (homography.empty()) {
