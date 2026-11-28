@@ -101,7 +101,24 @@ internal class DebugNoGyroFusion private constructor() {
         val pitch = angles[1]
         val roll = angles[2]
         val previous = lastPose
-        if (previous != null && isStill(previous, yaw, pitch, roll)) return previous
+        if (previous != null) {
+            if (isStill(previous, yaw, pitch, roll)) return previous
+            // An accel/magnetometer solution can flip by tens of degrees in one
+            // sample when the phone moves or a magnet passes nearby. No real
+            // pan happens that fast, so treat it as noise and hold the pose.
+            val elapsedSeconds = ((event.timestamp - previous.timestampNanos) / 1_000_000_000.0)
+                .coerceIn(0.02, 1.0)
+            val maxChange = MAX_RATE_DEGREES_PER_SECOND * elapsedSeconds
+            val change = maxOf(
+                abs(normalizeDegrees(yaw - previous.yawDegrees)),
+                abs(pitch - previous.pitchDegrees),
+                abs(normalizeDegrees(roll - previous.rollDegrees)),
+            )
+            if (change > maxChange) {
+                gatedUntilNanos = event.timestamp + GATE_NANOS
+                return previous
+            }
+        }
 
         val pose = OrientationData(
             yawDegrees = yaw,
@@ -122,17 +139,19 @@ internal class DebugNoGyroFusion private constructor() {
     }
 
     private fun isStill(previous: OrientationData, yaw: Float, pitch: Float, roll: Float): Boolean {
-        return abs(normalizeDegrees(yaw - previous.yawDegrees)) < 0.25f &&
-            abs(pitch - previous.pitchDegrees) < 0.25f &&
-            abs(normalizeDegrees(roll - previous.rollDegrees)) < 0.25f
+        return abs(normalizeDegrees(yaw - previous.yawDegrees)) < STILL_DEGREES &&
+            abs(pitch - previous.pitchDegrees) < STILL_DEGREES &&
+            abs(normalizeDegrees(roll - previous.rollDegrees)) < STILL_DEGREES
     }
 
     companion object {
-        private const val ACCEL_ALPHA = 0.15f
-        private const val MAG_ALPHA = 0.20f
+        private const val ACCEL_ALPHA = 0.08f
+        private const val MAG_ALPHA = 0.10f
         private const val BIAS_ALPHA = 0.05f
         private const val BIAS_JUMP_LIMIT = 2.5f
         private const val GATE_NANOS = 1_500_000_000L
+        private const val STILL_DEGREES = 0.6f
+        private const val MAX_RATE_DEGREES_PER_SECOND = 70f
 
         fun create(context: Context): DebugNoGyroFusion? {
             val manager = context.applicationContext.getSystemService(SensorManager::class.java)

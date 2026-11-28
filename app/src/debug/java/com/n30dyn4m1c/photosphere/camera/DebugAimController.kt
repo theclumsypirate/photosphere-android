@@ -4,6 +4,8 @@ import android.os.SystemClock
 import com.n30dyn4m1c.photosphere.sensor.OrientationAccuracy
 import com.n30dyn4m1c.photosphere.sensor.OrientationData
 import com.n30dyn4m1c.photosphere.sensor.normalizeDegrees
+import com.n30dyn4m1c.photosphere.stitching.CameraBasis
+import com.n30dyn4m1c.photosphere.stitching.CameraPose
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -26,12 +28,18 @@ internal class DebugAimController {
     private var visualYaw = 0f
     private var visualPitch = 0f
     private var haveBase = false
+    private var anchored = false
 
     fun onBase(sample: OrientationData) {
-        if (!sample.hasFix) return
+        if (!sample.hasFix || anchored) return
+        // Anchor once at the start. The raw accel/magnetometer solution keeps
+        // drifting on this device, so following it would make later targets
+        // unreachable. All aiming after this point is relative: touch plus the
+        // visual estimator.
         baseYaw = sample.yawDegrees
         basePitch = sample.pitchDegrees
         baseRoll = sample.rollDegrees
+        anchored = true
         haveBase = true
         publish(sample.accuracy)
     }
@@ -58,12 +66,20 @@ internal class DebugAimController {
 
     private fun publish(accuracy: OrientationAccuracy) {
         if (!haveBase) return
+        val yaw = normalizeDegrees(baseYaw + touchYaw + visualYaw)
+        val pitch = (basePitch + touchPitch + visualPitch).coerceIn(-90f, 90f)
+        val roll = baseRoll
+        val basis = CameraBasis.of(CameraPose(yaw, pitch, roll))
+            .toRotationMatrix()
+            .map { it.toFloat() }
+            .toFloatArray()
         flow.value = OrientationData(
-            yawDegrees = normalizeDegrees(baseYaw + touchYaw + visualYaw),
-            pitchDegrees = (basePitch + touchPitch + visualPitch).coerceIn(-90f, 90f),
-            rollDegrees = baseRoll,
+            yawDegrees = yaw,
+            pitchDegrees = pitch,
+            rollDegrees = roll,
             accuracy = accuracy,
             timestampNanos = SystemClock.elapsedRealtimeNanos(),
+            cameraBasis = basis,
             isGyroAssisted = false,
         )
     }
