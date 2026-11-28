@@ -174,8 +174,10 @@ fun TargetOverlay(
             camera = SphereProjection.cameraFrame(currentOrientation),
             focalPx = focalPx,
             colors = palette,
-            focus = focus.value,
-            pulse = pulse.value,
+            // On the pinned debug path even the breathing animation would
+            // read as the dot trembling, so the marker is drawn perfectly still.
+            focus = if (staticNoGyro) 1f else focus.value,
+            pulse = if (staticNoGyro) 0f else pulse.value,
             reticleCenter = reticleCenter,
         )
 
