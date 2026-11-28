@@ -55,14 +55,16 @@ jobs:
 
       # arm64-v8a only: the ABI every modern phone runs. The OpenCV AAR still
       # carries native libraries for all ABIs, but only this split is packaged.
-      # --info so the next "unable to strip" line says exactly why.
+      # Normal Gradle output keeps the run readable. A failure still shows up
+      # in the step log and in the build log artifact.
       - name: Assemble debug APK (arm64-v8a)
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug -PonlyAbi=arm64-v8a --info 2>&1 | tee "$BUILD_LOG"
+          ./gradlew :app:assembleDebug -PonlyAbi=arm64-v8a 2>&1 | tee "$BUILD_LOG"
 
       - name: Write the summary
+        if: success()
         shell: bash
         run: |
           set -euo pipefail
@@ -77,7 +79,7 @@ jobs:
             echo "### Build log, the last lines"
             echo
             echo '```'
-            tail -n 60 "$BUILD_LOG" 2>/dev/null || echo "(no log)"
+            tail -n 25 "$BUILD_LOG" 2>/dev/null || echo "(no log)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
