@@ -998,7 +998,10 @@ fun PhotoSphereCameraScreen(
                     val startYaw =
                         if (planStartYawDegrees.isNaN()) yawNow else planStartYawDegrees
                     planStartYawDegrees = startYaw
-                    val plan = if (BuildConfig.DEBUG) {
+                    val plan = if (BuildConfig.DEBUG && DebugOrientationSupport.isNoGyro(context)) {
+                        // Only the no-gyro debug path needs the denser rings. A
+                        // phone with a gyroscope keeps the shipped plan, exactly
+                        // as it was in v0.0.6-beta.
                         DebugTargetPlans.fullSphere(currentFieldOfView, startYaw = startYaw)
                     } else {
                         SphereTargetPlan.createForFieldOfView(
@@ -1659,7 +1662,7 @@ fun PhotoSphereCameraScreen(
             title = { Text("No gyroscope detected") },
             text = {
                 Text(
-                    "You do not have giroscop so you need to drag " +
+                    "You do not have gyroscope so you need to drag " +
                         "the viewfinder to move the reticle onto the yellow target.",
                 )
             },
