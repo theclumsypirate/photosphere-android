@@ -10,6 +10,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import com.n30dyn4m1c.photosphere.BuildConfig
 import com.n30dyn4m1c.photosphere.util.Logging
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -219,9 +220,18 @@ class OrientationTracker(
      * slow drift of a fraction of a degree per minute, which a capture of a
      * couple of minutes absorbs in its overlap.
      */
+    // Debug-only raw accel/magnetometer fusion on phones with no gyroscope.
+    // Release gets null from the stub and keeps the shipped sensor selection.
+    private val noGyroFusion: DebugNoGyroFusion? =
+        if (BuildConfig.DEBUG) DebugNoGyroFusion.create(context) else null
+
     private val rotationVectorSensor: Sensor? =
-        sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        if (noGyroFusion != null) {
+            null
+        } else {
+            sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+                ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        }
 
     /** The sensor type events are accepted from; see [rotationVectorSensor]. */
     private val sensorType: Int = rotationVectorSensor?.type ?: Sensor.TYPE_ROTATION_VECTOR
@@ -239,7 +249,7 @@ class OrientationTracker(
      * stripped sensor HAL). Callers should degrade gracefully rather than
      * assume orientation is available.
      */
-    val isSensorAvailable: Boolean get() = rotationVectorSensor != null
+    val isSensorAvailable: Boolean get() = rotationVectorSensor != null || noGyroFusion != null
 
     private val _orientation = MutableStateFlow(OrientationData())
 
@@ -291,27 +301,37 @@ class OrientationTracker(
      */
     fun startListening(): Boolean {
         val manager = sensorManager ?: return false
-        val sensor = rotationVectorSensor ?: return false
+        val sensors = if (noGyroFusion != null) {
+            listOfNotNull(
+                manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER),
+                manager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED),
+            )
+        } else {
+            listOfNotNull(rotationVectorSensor)
+        }
+        if (sensors.isEmpty()) return false
 
         synchronized(lock) {
             if (isListening) return true
 
-            // A dedicated thread keeps sensor delivery — and the matrix maths —
-            // off the main thread, so the sampling rate cannot stutter the UI.
+            // A dedicated thread keeps sensor delivery and the matrix maths off
+            // the main thread, so the sampling rate cannot stutter the UI.
             val thread = HandlerThread(SENSOR_THREAD_NAME).apply { start() }
-            val registered = manager.registerListener(
-                this,
-                sensor,
-                samplingPeriodUs,
-                Handler(thread.looper),
-            )
+            val handler = Handler(thread.looper)
+            var registered = true
+            sensors.forEach { sensor ->
+                if (!manager.registerListener(this, sensor, samplingPeriodUs, handler)) {
+                    registered = false
+                }
+            }
 
             if (registered) {
                 sensorThread = thread
                 isListening = true
-                Logging.i("OrientationTracker: listening (sensor=$sensorType)")
+                val label = if (noGyroFusion != null) "accel+uncal-mag" else "$sensorType"
+                Logging.i("OrientationTracker: listening (sensor=$label)")
             } else {
-                Logging.w("Rotation vector registration refused")
+                Logging.w("Orientation sensor registration refused")
                 thread.quitSafely()
             }
             return registered
@@ -339,6 +359,25 @@ class OrientationTracker(
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        val fusion = noGyroFusion
+        if (fusion != null) {
+            val sample = fusion.onSensorChanged(event, displayRotation) ?: return
+            _orientation.value = sample
+            val nowMillis = SystemClock.elapsedRealtime()
+            if (nowMillis - lastAttitudeLogMillis >= 1000L) {
+                lastAttitudeLogMillis = nowMillis
+                Logging.i(
+                    "attitude yaw=%.1f pitch=%.1f roll=%.1f acc=%s (raw fusion)".format(
+                        java.util.Locale.US,
+                        sample.yawDegrees,
+                        sample.pitchDegrees,
+                        sample.rollDegrees,
+                        sample.accuracy,
+                    ),
+                )
+            }
+            return
+        }
         if (event.sensor.type != sensorType) return
 
         val raw = event.values
