@@ -238,6 +238,12 @@ private const val RING_LATITUDE_SPAN_FACTOR = 1.3f
  */
 private const val SHOT_POSE_TOLERANCE_DEGREES = 0.4
 
+/** Debug no-gyro hint persistence. The dialog is mandatory for the first two entries. */
+private const val NO_GYRO_PREFS = "debug_no_gyro_hint"
+private const val NO_GYRO_COUNT = "shown_count"
+private const val NO_GYRO_DONT_SHOW = "dont_show"
+private const val NO_GYRO_MIN_SHOWS = 2
+
 /**
  * Guided capture: viewfinder, alignment overlay, and an automatic shutter.
  *
@@ -274,6 +280,18 @@ fun PhotoSphereCameraScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Debug-only no-gyro hint. Shown at least twice to every affected user;
+    // "Don't show again" only takes effect from the third entry onward.
+    var showNoGyroDialog by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!BuildConfig.DEBUG || !DebugOrientationSupport.isNoGyro(context)) return@LaunchedEffect
+        val prefs = context.getSharedPreferences(NO_GYRO_PREFS, Context.MODE_PRIVATE)
+        val shown = prefs.getInt(NO_GYRO_COUNT, 0) + 1
+        val suppressed = prefs.getBoolean(NO_GYRO_DONT_SHOW, false)
+        prefs.edit().putInt(NO_GYRO_COUNT, shown).apply()
+        showNoGyroDialog = shown <= NO_GYRO_MIN_SHOWS || !suppressed
+    }
 
     // Guided capture can take minutes of pointing the phone around the scene;
     // the system screen timeout must not cut in partway through.
@@ -1633,6 +1651,35 @@ fun PhotoSphereCameraScreen(
                 )
             }
         }
+    }
+
+    if (showNoGyroDialog) {
+        AlertDialog(
+            onDismissRequest = { showNoGyroDialog = false },
+            title = { Text("No gyroscope detected") },
+            text = {
+                Text(
+                    "You do not have giroscop so you need to drag " +
+                        "the viewfinder to move the reticle onto the yellow target.",
+                )
+            },
+            buttons = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = { showNoGyroDialog = false }) { Text("Discard") }
+                    TextButton(onClick = {
+                        context.getSharedPreferences(NO_GYRO_PREFS, Context.MODE_PRIVATE)
+                            .edit().putBoolean(NO_GYRO_DONT_SHOW, true).apply()
+                        showNoGyroDialog = false
+                    }) { Text("Don't show again") }
+                    TextButton(onClick = { showNoGyroDialog = false }) { Text("OK") }
+                }
+            },
+        )
     }
 }
 
