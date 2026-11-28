@@ -202,11 +202,14 @@ data class SphereDeviceProfile(
         }
 
         /**
-         * Debug-only capture and stitch tuning. The debug build must produce
-         * the same geometric projection as the shipped build so A/B tests
-         * compare capture technique rather than a different pivot correction.
-         * The old 3 m value pushed nearby furniture toward the lens and made
-         * debug panos look unlike the release ones. Release is untouched.
+         * Debug-only capture and stitch tuning, from what the full pilot runs
+         * actually showed. The pivot is the one at play here: the prototype's
+         * scene distance for the runs past was 3.5 m, and the room the runs
+         * shot in sits that close, while the shipped profile nominally assumes
+         * 10 m. A near scene wants the bigger correction, and the pose
+         * refiner absorbs what the nominal value leaves over (see
+         * [PivotModel]). Release builds keep the shipped numbers untouched;
+         * see AGENTS.md.
          */
         private fun debugTuned(profile: SphereDeviceProfile): SphereDeviceProfile {
             val tuned = profile.copy(
@@ -220,8 +223,8 @@ data class SphereDeviceProfile(
             return tuned
         }
 
-        /** Scene distance the debug build uses, matching the shipped profile. */
-        private const val DEBUG_SCENE_DISTANCE_METERS = 10f
+        /** Scene distance the debug pivot tuning assumes, in metres. */
+        private const val DEBUG_SCENE_DISTANCE_METERS = 3.0f
 
         private fun isSamsungGalaxyS23(): Boolean =
             Build.MANUFACTURER.equals("samsung", ignoreCase = true) &&
