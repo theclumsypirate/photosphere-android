@@ -1666,21 +1666,18 @@ fun PhotoSphereCameraScreen(
                         "the viewfinder to move the reticle onto the yellow target.",
                 )
             },
-            buttons = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { showNoGyroDialog = false }) { Text("Discard") }
-                    TextButton(onClick = {
-                        context.getSharedPreferences(NO_GYRO_PREFS, Context.MODE_PRIVATE)
-                            .edit().putBoolean(NO_GYRO_DONT_SHOW, true).apply()
-                        showNoGyroDialog = false
-                    }) { Text("Don't show again") }
                     TextButton(onClick = { showNoGyroDialog = false }) { Text("OK") }
                 }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    context.getSharedPreferences(NO_GYRO_PREFS, Context.MODE_PRIVATE)
+                        .edit().putBoolean(NO_GYRO_DONT_SHOW, true).apply()
+                    showNoGyroDialog = false
+                }) { Text("Don't show again") }
             },
         )
     }
