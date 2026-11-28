@@ -27,12 +27,6 @@ Too few usable frames, heavy motion blur, or a near-dark room. The
 stitcher blends what it gets; it cannot invent detail. Reshoot with
 steadier holds and more light.
 
-## Refinement finds nothing
-
-The log says "matched 0 edges". Expected on plain walls and repetitive
-texture: there is nothing distinctive to match, so sensor poses stand.
-Not an error.
-
 ## Wrap seam behind you
 
 The ±180° join can show a step. The scene behind the starting bearing
