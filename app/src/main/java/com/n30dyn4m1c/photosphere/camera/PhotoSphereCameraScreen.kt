@@ -25,6 +25,7 @@ import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -46,6 +47,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -284,11 +286,24 @@ fun PhotoSphereCameraScreen(
     }
 
     val tracker = rememberOrientationTracker()
+    // Debug-only combined aim: raw sensor fusion, touch drag and visual motion
+    // all feed one synthetic attitude on phones without a gyroscope.
+    val debugAim = remember(context) {
+        if (BuildConfig.DEBUG && DebugOrientationSupport.isNoGyro(context)) {
+            DebugAimController()
+        } else {
+            null
+        }
+    }
+    val aimFlow = debugAim?.flow ?: debugOrientationFlow ?: tracker.orientation
+    LaunchedEffect(debugAim) {
+        val aim = debugAim ?: return@LaunchedEffect
+        tracker.orientation.collect { sample -> aim.onBase(sample) }
+    }
     // Held as a State rather than read with `by`: touching `.value` here would
     // recompose the whole screen at the sensor's rate. Only the overlay's draw
     // lambda reads it.
-    val orientationState = (debugOrientationFlow ?: tracker.orientation)
-        .collectAsStateWithLifecycle()
+    val orientationState = aimFlow.collectAsStateWithLifecycle()
     val guidance = rememberGuidanceFeedback()
     val deviceProfile = remember {
         val base = SphereDeviceProfile.forDevice(context)
@@ -640,7 +655,7 @@ fun PhotoSphereCameraScreen(
     // Bind preview + capture once per lifecycle owner. CameraX unbinds on its own
     // when that lifecycle is destroyed. Re-keyed on [bindAttempt] so a failed
     // bind can be retried without leaving and re-entering the screen.
-    LaunchedEffect(lifecycleOwner, previewView, bindAttempt) {
+    LaunchedEffect(lifecycleOwner, previewView, bindAttempt, debugAim) {
         cameraError = null
         isThreeALocked = false
         hasLockedOnce = false
@@ -764,6 +779,11 @@ fun PhotoSphereCameraScreen(
             .apply {
                 setSurfaceProvider(previewView.surfaceProvider)
             }
+        val debugAnalysis = if (debugAim != null) {
+            DebugVisualAim.createAnalysis { delta -> debugAim.onVisual(delta) }
+        } else {
+            null
+        }
         val capture = ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             // Frames are stitched, so a flash firing on some of them would leave
@@ -795,15 +815,15 @@ fun PhotoSphereCameraScreen(
 
         try {
             cameraProvider.unbindAll()
+            val useCases = listOfNotNull(preview, capture, debugAnalysis).toTypedArray()
             val camera = try {
-                cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, capture)
+                cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases)
             } catch (e: Exception) {
                 Logging.w("Widest camera unavailable, binding the default", e)
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    capture,
+                    *useCases,
                 )
             }
             imageCapture = capture
@@ -936,7 +956,7 @@ fun PhotoSphereCameraScreen(
         // Collecting suspends across the shutter, which is what keeps a second
         // capture from starting while one is still being written — the
         // StateFlow simply conflates the samples that arrive meanwhile.
-        (debugOrientationFlow ?: tracker.orientation).collect { orientation ->
+        aimFlow.collect { orientation ->
             accuracy = orientation.accuracy
 
             val decision = coordinator.onSample(
@@ -1018,7 +1038,7 @@ fun PhotoSphereCameraScreen(
                             buffer = buffer,
                             index = decision.index,
                             dwellOrientation = decision.pose,
-                            currentOrientation = { tracker.orientation.value },
+                            currentOrientation = { aimFlow.value },
                             nightConfig = deviceProfile.nightMode!!,
                         )
                     } else {
@@ -1028,7 +1048,7 @@ fun PhotoSphereCameraScreen(
                             buffer = buffer,
                             index = decision.index,
                             dwellOrientation = decision.pose,
-                            currentOrientation = { tracker.orientation.value },
+                            currentOrientation = { aimFlow.value },
                             burstPerTarget = deviceProfile.burstPerTarget,
                         )
                     }
@@ -1050,10 +1070,11 @@ fun PhotoSphereCameraScreen(
                                     "basis=${decision.pose.cameraBasis?.joinToString(prefix = "[", postfix = "]") { "%.3f".format(it) } ?: "none"}" +
                                     (if (nightModeActive) " [night]" else "")
                             )
+                            debugAim?.onCaptured()
                             val advanced = coordinator.onCaptured(
                                 token = decision.token,
                                 captured = buffer.frames.value.mapTo(HashSet()) { it.index },
-                                orientation = tracker.orientation.value,
+                                orientation = aimFlow.value,
                             )
                         }
                         .onFailure { error ->
@@ -1452,7 +1473,18 @@ fun PhotoSphereCameraScreen(
                             )
                         }
                     }
-                },
+                }
+                .then(
+                    if (debugAim != null) {
+                        Modifier.pointerInput(Unit) {
+                            detectDragGestures { _, dragAmount ->
+                                debugAim.onTouch(dragAmount.x, dragAmount.y)
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
