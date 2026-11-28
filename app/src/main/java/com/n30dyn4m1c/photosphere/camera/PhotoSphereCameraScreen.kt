@@ -174,6 +174,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -261,6 +262,11 @@ private const val SHOT_POSE_TOLERANCE_DEGREES = 0.4
 fun PhotoSphereCameraScreen(
     onSphereReady: (StitchedSphere, RestitchOffer?) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * Debug-only synthetic attitude source, used by the no-gyro touch fallback.
+     * Null in release, so the shipped camera keeps using its own tracker.
+     */
+    debugOrientationFlow: StateFlow<OrientationData>? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -281,7 +287,8 @@ fun PhotoSphereCameraScreen(
     // Held as a State rather than read with `by`: touching `.value` here would
     // recompose the whole screen at the sensor's rate. Only the overlay's draw
     // lambda reads it.
-    val orientationState = tracker.orientation.collectAsStateWithLifecycle()
+    val orientationState = (debugOrientationFlow ?: tracker.orientation)
+        .collectAsStateWithLifecycle()
     val guidance = rememberGuidanceFeedback()
     val deviceProfile = remember {
         val base = SphereDeviceProfile.forDevice(context)
@@ -929,7 +936,7 @@ fun PhotoSphereCameraScreen(
         // Collecting suspends across the shutter, which is what keeps a second
         // capture from starting while one is still being written — the
         // StateFlow simply conflates the samples that arrive meanwhile.
-        tracker.orientation.collect { orientation ->
+        (debugOrientationFlow ?: tracker.orientation).collect { orientation ->
             accuracy = orientation.accuracy
 
             val decision = coordinator.onSample(
