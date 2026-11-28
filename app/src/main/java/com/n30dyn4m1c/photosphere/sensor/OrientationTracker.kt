@@ -10,6 +10,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import com.n30dyn4m1c.photosphere.BuildConfig
 import com.n30dyn4m1c.photosphere.util.Logging
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -219,8 +220,16 @@ class OrientationTracker(
      * slow drift of a fraction of a degree per minute, which a capture of a
      * couple of minutes absorbs in its overlap.
      */
+    // Debug-only no-gyro simulation: a phone without a gyroscope cannot run
+    // the game vector, so it uses the geomagnetic rotation vector (accel plus
+    // compass) and the viewfinder's heavier filter. Release builds pass null.
     private val rotationVectorSensor: Sensor? =
-        sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+        if (BuildConfig.DEBUG) {
+            DebugSensorSupport.noGyroSimulatedVector(sensorManager)
+        } else {
+            null
+        }
+            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
             ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
 
     /** The sensor type events are accepted from; see [rotationVectorSensor]. */
