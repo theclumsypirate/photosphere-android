@@ -214,17 +214,28 @@ object SphereImageStore {
     /** Recursively deletes files older than [cutoffMillis], then empty dirs. */
     private fun pruneExpired(directory: File, cutoffMillis: Long) {
         val children = directory.listFiles() ?: return
+        val failedFiles = mutableListOf<String>()
+        val failedDirectories = mutableListOf<String>()
         children.forEach { child ->
+            if (!child.exists()) return@forEach
             if (child.isDirectory) {
                 pruneExpired(child, cutoffMillis)
                 if (child.listFiles().isNullOrEmpty() && !child.delete()) {
-                    Logging.w("Could not clear expired photo directory ${child.name}")
+                    failedDirectories += child.name
                 }
             } else if (child.lastModified() < cutoffMillis) {
                 if (!child.delete()) {
-                    Logging.w("Could not clear expired photo ${child.name}")
+                    failedFiles += child.name
                 }
             }
+        }
+        // One line per sweep instead of one line per frame. A failed delete is
+        // usually a file another process still holds; it will go next time.
+        if (failedFiles.isNotEmpty()) {
+            Logging.w("Could not clear ${failedFiles.size} expired photos: ${failedFiles.take(4).joinToString()}")
+        }
+        if (failedDirectories.isNotEmpty()) {
+            Logging.w("Could not clear ${failedDirectories.size} empty photo directories")
         }
     }
 

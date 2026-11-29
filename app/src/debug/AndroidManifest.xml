@@ -15,7 +15,9 @@
       full-canvas float arrays, which needs more than the default debug heap.
       Debug only, so release is unaffected.
     -->
-    <application android:largeHeap="true">
+    <application
+        android:largeHeap="true"
+        android:enableOnBackInvokedCallback="true">
 
         <activity
             android:name=".extendedcapture.ExtendedCaptureActivity"
