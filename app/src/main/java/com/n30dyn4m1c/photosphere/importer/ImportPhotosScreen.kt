@@ -107,7 +107,11 @@ fun ImportPhotosScreen(
     var stitchJob by remember { mutableStateOf<Job?>(null) }
     // Overlap strategy: the prototype's winner-takes-all lives here too, so
     // an import can be re-run with each strategy on the same photos.
-    var seamMode by remember { mutableStateOf(SeamMode.Blend) }
+    // Debug builds default to the same crisp seam as the Blender room proof.
+    // Release keeps the shipped blend.
+    var seamMode by remember {
+        mutableStateOf(if (BuildConfig.DEBUG) SeamMode.WinnerTakeAll else SeamMode.Blend)
+    }
     // Progress travels as a flow: the stitcher reports from a worker thread,
     // and Compose state must not be written from there.
     val stitchProgress = remember { MutableStateFlow<StitchProgress?>(null) }
@@ -234,6 +238,7 @@ fun ImportPhotosScreen(
                         unsharpAmount = deviceProfile.unsharpAmount,
                         portraitRotationDegrees = optics.portraitRotationDegrees,
                         seamMode = seamMode,
+                        crispPixelPick = StitcherBackend.isCrispPixelPick(context),
                         onProgress = { stitchProgress.value = it },
                     )
                 }

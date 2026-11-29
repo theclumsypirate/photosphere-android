@@ -358,6 +358,12 @@ object PhotoSphereStitcher {
         portraitRotationDegrees: Int = 90,
         useRefinement: Boolean = false,
         seamMode: SeamMode = SeamMode.Blend,
+        /**
+         * Debug-only "Crisp Pixel Pick": bypass blending entirely and use the
+         * one frame whose sample is nearest its own optical centre, weighted
+         * by brightness and sharpness. Release never sets this.
+         */
+        crispPixelPick: Boolean = false,
         debugColorFrames: Boolean = false,
         /**
          * Debug-only A/B: pixel-level match mask for the seam solve. Only the
@@ -436,8 +442,9 @@ object PhotoSphereStitcher {
             // The canvas is sized to the detail the frames actually carry: a
             // frame is worth `width / horizontal fov` pixels per degree, and 360°
             // of that is as wide as the sphere can be without inventing pixels.
+            val debugCap = if (crispPixelPick) 1024 else DEBUG_MAX_OUTPUT_WIDTH
             val effectiveMaxOutputWidth = if (BuildConfig.DEBUG) {
-                minOf(maxOutputWidth, DEBUG_MAX_OUTPUT_WIDTH)
+                minOf(maxOutputWidth, debugCap)
             } else {
                 maxOutputWidth
             }
@@ -739,7 +746,10 @@ object PhotoSphereStitcher {
             // few pixels across it. Without them the render falls back to the
             // multi-band blend.
             Logging.i("Stitch seaming: $seamMode")
-            val seams = when (seamMode) {
+            val useCrisp = BuildConfig.DEBUG && crispPixelPick
+            val seams = if (useCrisp) {
+                null
+            } else when (seamMode) {
                 SeamMode.Blend -> null
                 SeamMode.Carve, SeamMode.WinnerTakeAll -> {
                     onProgress(StitchProgress(StitchStage.Seaming))
@@ -799,24 +809,41 @@ object PhotoSphereStitcher {
                         "${localWarps.size} frames carry a mesh",
                 )
             }
-            val rendered = EquirectangularRenderer.render(
-                frames = prepared,
-                canvasWidth = canvasWidth,
-                canvasHeight = canvasHeight,
-                gains = renderGains,
-                gainFields = exposureFields,
-                seams = seams,
-                localWarps = localWarps,
-                pivotRatio = pivot.ratio,
-                longitudeSpanDegrees = longitudeSpanDegrees,
-                centerLongitudeDegrees = centerLongitudeDegrees,
-                latitudeSpanDegrees = latitudeSpanDegrees,
-                centerLatitudeDegrees = centerLatitudeDegrees,
-                onBandComplete = { completed, total ->
-                    onProgress(StitchProgress(StitchStage.Stitching, completed, total))
-                },
-                checkCancelled = { context.ensureActive() },
-            )
+            val rendered = if (useCrisp) {
+                Logging.i("Stitch crisp pixel pick: no blend, no gain, no pivot")
+                EquirectangularRenderer.renderCrispPick(
+                    frames = prepared,
+                    canvasWidth = canvasWidth,
+                    canvasHeight = canvasHeight,
+                    longitudeSpanDegrees = longitudeSpanDegrees,
+                    centerLongitudeDegrees = centerLongitudeDegrees,
+                    latitudeSpanDegrees = latitudeSpanDegrees,
+                    centerLatitudeDegrees = centerLatitudeDegrees,
+                    onBandComplete = { completed, total ->
+                        onProgress(StitchProgress(StitchStage.Stitching, completed, total))
+                    },
+                    checkCancelled = { context.ensureActive() },
+                )
+            } else {
+                EquirectangularRenderer.render(
+                    frames = prepared,
+                    canvasWidth = canvasWidth,
+                    canvasHeight = canvasHeight,
+                    gains = renderGains,
+                    gainFields = exposureFields,
+                    seams = seams,
+                    localWarps = localWarps,
+                    pivotRatio = pivot.ratio,
+                    longitudeSpanDegrees = longitudeSpanDegrees,
+                    centerLongitudeDegrees = centerLongitudeDegrees,
+                    latitudeSpanDegrees = latitudeSpanDegrees,
+                    centerLatitudeDegrees = centerLatitudeDegrees,
+                    onBandComplete = { completed, total ->
+                        onProgress(StitchProgress(StitchStage.Stitching, completed, total))
+                    },
+                    checkCancelled = { context.ensureActive() },
+                )
+            }
 
             try {
                 if (rendered.coverage <= 0f) {

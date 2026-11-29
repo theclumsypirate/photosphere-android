@@ -490,7 +490,11 @@ fun PhotoSphereCameraScreen(
     // Debug: how overlaps resolve — the wide cross-fade, the graph-cut
     // carving, or winner-takes-all by optical-centre closeness. Cycles
     // off -> carve -> winner, the sharpness comparison for the same frames.
-    var seamMode by remember { mutableStateOf(SeamMode.Blend) }
+    // Debug builds default to the crisp winner-takes-all seam, the same rule
+    // the local Blender room test uses. Release keeps the shipped blend.
+    var seamMode by remember {
+        mutableStateOf(if (BuildConfig.DEBUG) SeamMode.WinnerTakeAll else SeamMode.Blend)
+    }
     // Debug A/B: mask grid nodes whose covering frames disagree past a
     // threshold, so the seam is not pulled by anything that moved between
     // two frames of the overlap.
@@ -1311,6 +1315,7 @@ fun PhotoSphereCameraScreen(
                     portraitRotationDegrees = optics.portraitRotationDegrees,
                     useRefinement = refinementEnabled,
                     seamMode = seamMode,
+                    crispPixelPick = StitcherBackend.isCrispPixelPick(context),
                     debugColorFrames = colorFrames,
                     movingObjectSeamMask = movingMaskEnabled,
                     perBlockExposure = blockExposureEnabled,

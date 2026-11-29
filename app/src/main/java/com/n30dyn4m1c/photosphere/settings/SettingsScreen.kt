@@ -41,6 +41,7 @@ import com.n30dyn4m1c.photosphere.camera.SamsungHighRes
 import com.n30dyn4m1c.photosphere.diagnostics.LagTracker
 import com.n30dyn4m1c.photosphere.diagnostics.Report
 import com.n30dyn4m1c.photosphere.ui.theme.MaterialYou
+import com.n30dyn4m1c.photosphere.stitching.StitcherBackend
 import com.n30dyn4m1c.photosphere.util.Logging
 import com.n30dyn4m1c.photosphere.ui.theme.PillShape
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +101,7 @@ fun SettingsScreen(
         )
         if (BuildConfig.DEBUG) {
             StitcherBackendRows(modifier = Modifier.padding(top = 20.dp))
+            CrispPixelPickRows(modifier = Modifier.padding(top = 20.dp))
         }
 
         // Export section
@@ -558,6 +560,40 @@ private fun PanoramaToolsRows(
                 style = MaterialTheme.typography.labelLarge,
             )
         }
+    }
+}
+
+/** Debug-only "Crisp Pixel Pick" seam option. */
+@Composable
+private fun CrispPixelPickRows(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var enabled by remember {
+        mutableStateOf(StitcherBackend.isCrispPixelPick(context))
+    }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = "Crisp Pixel Pick", style = MaterialTheme.typography.titleMedium)
+            Switch(
+                checked = enabled,
+                onCheckedChange = { value ->
+                    enabled = value
+                    StitcherBackend.setCrispPixelPick(context, value)
+                },
+            )
+        }
+        Text(
+            text = "One frame owns each pixel. No blend, no gain, no pivot. Debug only.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        )
     }
 }
 

@@ -13,6 +13,7 @@ object StitcherBackend {
     
     /** SharedPreferences key for C++ stitcher toggle */
     private const val PREFS_KEY = "use_cpp_stitcher"
+    private const val CRISP_KEY = "crisp_pixel_pick"
     private const val PREFS_NAME = "debug_prefs"
     
     /**
@@ -55,6 +56,19 @@ object StitcherBackend {
     /**
      * Sets the stitcher backend preference.
      */
+    /** Debug-only "Crisp Pixel Pick" seam option. Always false in release. */
+    fun isCrispPixelPick(context: Context): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(CRISP_KEY, false)
+    }
+
+    fun setCrispPixelPick(context: Context, enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(CRISP_KEY, enabled).apply()
+    }
+
     fun setBackend(context: Context, backend: Backend) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()

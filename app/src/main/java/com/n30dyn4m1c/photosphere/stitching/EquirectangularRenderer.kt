@@ -3,6 +3,7 @@ package com.n30dyn4m1c.photosphere.stitching
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
+import org.opencv.core.MatOfDouble
 import org.opencv.core.Rect
 import org.opencv.core.Scalar
 import org.opencv.core.Size
@@ -943,6 +944,118 @@ internal object EquirectangularRenderer {
                 rightHorizontal = DoubleArray(columnCount)
                 upHorizontal = DoubleArray(columnCount)
             }
+        }
+    }
+
+    /**
+     * Debug-only "Crisp Pixel Pick": one frame owns each output pixel.
+     *
+     * This mirrors the Python winner-take-all proof: no gain, no pivot, no
+     * feather and no inpaint. A frame is preferred when its sample is near its
+     * own centre and the frame is bright and sharp enough to trust.
+     */
+    fun renderCrispPick(
+        frames: List<PreparedFrame>,
+        canvasWidth: Int,
+        canvasHeight: Int,
+        longitudeSpanDegrees: Float = 360f,
+        centerLongitudeDegrees: Float = 0f,
+        latitudeSpanDegrees: Float = 180f,
+        centerLatitudeDegrees: Float = 0f,
+        onBandComplete: (completed: Int, total: Int) -> Unit = { _, _ -> },
+        checkCancelled: () -> Unit = {},
+    ): Rendered {
+        val canvas = Mat.zeros(canvasHeight, canvasWidth, CvType.CV_8UC3)
+        val pixels = canvasWidth * canvasHeight
+        val bestScore = FloatArray(pixels)
+        val output = ByteArray(pixels * 3)
+        var covered = 0
+
+        val quality = frames.map { crispQuality(it) }
+        val buffers = frames.map { frame ->
+            val size = frame.image.cols() * frame.image.rows() * 3
+            ByteArray(size).also { frame.image.get(0, 0, it) }
+        }
+        val cosHalves = frames.map { frame ->
+            val half = Math.atan((frame.intrinsics.widthPx / 2.0) / frame.intrinsics.focalXPx)
+            cos(half)
+        }
+
+        val band = 32
+        for (row in 0 until canvasHeight) {
+            checkCancelled()
+            val latitude = Math.toRadians(
+                Equirectangular.latitudeDegrees(
+                    row, canvasHeight, latitudeSpanDegrees, centerLatitudeDegrees,
+                )
+            )
+            val sinLat = sin(latitude)
+            val cosLat = cos(latitude)
+            for (col in 0 until canvasWidth) {
+                val longitude = Math.toRadians(
+                    Equirectangular.longitudeDegrees(
+                        col, canvasWidth, longitudeSpanDegrees, centerLongitudeDegrees,
+                    )
+                )
+                val dx = sin(longitude) * cosLat
+                val dy = cos(longitude) * cosLat
+                val dz = sinLat
+                val index = row * canvasWidth + col
+                for (fi in frames.indices) {
+                    val frame = frames[fi]
+                    val depth = frame.basis.depthOf(dx, dy, dz)
+                    if (depth <= 0.02) continue
+                    val lateral = frame.basis.lateralOf(dx, dy, dz)
+                    val vertical = frame.basis.verticalOf(dx, dy, dz)
+                    val intr = frame.intrinsics
+                    val px = intr.centerXPx + intr.focalXPx * lateral / depth
+                    val py = intr.centerYPx - intr.focalYPx * vertical / depth
+                    val ix = px.toInt()
+                    val iy = py.toInt()
+                    if (ix < 0 || iy < 0 || ix >= intr.widthPx - 1 || iy >= intr.heightPx - 1) continue
+
+                    val proj = ((depth - cosHalves[fi]) / (1.0 - cosHalves[fi]))
+                        .coerceIn(0.0, 1.0)
+                    val score = (proj * proj * (0.2 + 0.8 * quality[fi])).toFloat()
+                    if (score <= bestScore[index]) continue
+                    if (bestScore[index] == 0f) covered++
+
+                    bestScore[index] = score
+                    val src = (iy * intr.widthPx + ix) * 3
+                    val dst = index * 3
+                    val bytes = buffers[fi]
+                    output[dst] = bytes[src]
+                    output[dst + 1] = bytes[src + 1]
+                    output[dst + 2] = bytes[src + 2]
+                    covered++
+                }
+            }
+            if (row % band == 0 || row == canvasHeight - 1) {
+                onBandComplete(row + 1, canvasHeight)
+            }
+        }
+        canvas.put(0, 0, output)
+        return Rendered(canvas, covered.toFloat() / pixels)
+    }
+
+    /** Brightness and sharpness of a frame, normalised to 0..1. */
+    private fun crispQuality(frame: PreparedFrame): Float {
+        val small = Mat()
+        val gray = Mat()
+        val lap = Mat()
+        try {
+            Imgproc.resize(frame.image, small, Size(128.0, 171.0))
+            Imgproc.cvtColor(small, gray, Imgproc.COLOR_BGR2GRAY)
+            val light = (Core.mean(gray).`val`[0] - 14.0) / 35.0
+            Imgproc.Laplacian(gray, lap, CvType.CV_64F)
+            val mean = MatOfDouble()
+            val std = MatOfDouble()
+            Core.meanStdDev(lap, mean, std)
+            val sharp = Math.log10(max(1.0, std.get(0, 0)[0])) / 2.0
+            mean.release(); std.release()
+            return (light.coerceIn(0.0, 1.0) * sharp.coerceIn(0.0, 1.0)).toFloat()
+        } finally {
+            small.release(); gray.release(); lap.release()
         }
     }
 }
