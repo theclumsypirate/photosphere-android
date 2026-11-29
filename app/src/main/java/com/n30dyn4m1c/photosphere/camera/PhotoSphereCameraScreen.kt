@@ -25,7 +25,6 @@ import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
-import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -47,7 +46,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -176,7 +174,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -238,12 +235,6 @@ private const val RING_LATITUDE_SPAN_FACTOR = 1.3f
  */
 private const val SHOT_POSE_TOLERANCE_DEGREES = 0.4
 
-/** Debug no-gyro hint persistence. The dialog is mandatory for the first two entries. */
-private const val NO_GYRO_PREFS = "debug_no_gyro_hint"
-private const val NO_GYRO_COUNT = "shown_count"
-private const val NO_GYRO_DONT_SHOW = "dont_show"
-private const val NO_GYRO_MIN_SHOWS = 2
-
 /**
  * Guided capture: viewfinder, alignment overlay, and an automatic shutter.
  *
@@ -270,28 +261,11 @@ private const val NO_GYRO_MIN_SHOWS = 2
 fun PhotoSphereCameraScreen(
     onSphereReady: (StitchedSphere, RestitchOffer?) -> Unit,
     modifier: Modifier = Modifier,
-    /**
-     * Debug-only synthetic attitude source, used by the no-gyro touch fallback.
-     * Null in release, so the shipped camera keeps using its own tracker.
-     */
-    debugOrientationFlow: StateFlow<OrientationData>? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-
-    // Debug-only no-gyro hint. Shown at least twice to every affected user;
-    // "Don't show again" only takes effect from the third entry onward.
-    var showNoGyroDialog by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (!BuildConfig.DEBUG || !DebugOrientationSupport.isNoGyro(context)) return@LaunchedEffect
-        val prefs = context.getSharedPreferences(NO_GYRO_PREFS, Context.MODE_PRIVATE)
-        val shown = prefs.getInt(NO_GYRO_COUNT, 0) + 1
-        val suppressed = prefs.getBoolean(NO_GYRO_DONT_SHOW, false)
-        prefs.edit().putInt(NO_GYRO_COUNT, shown).apply()
-        showNoGyroDialog = shown <= NO_GYRO_MIN_SHOWS || !suppressed
-    }
 
     // Guided capture can take minutes of pointing the phone around the scene;
     // the system screen timeout must not cut in partway through.
@@ -304,24 +278,10 @@ fun PhotoSphereCameraScreen(
     }
 
     val tracker = rememberOrientationTracker()
-    // Debug-only combined aim: raw sensor fusion, touch drag and visual motion
-    // all feed one synthetic attitude on phones without a gyroscope.
-    val debugAim = remember(context) {
-        if (BuildConfig.DEBUG && DebugOrientationSupport.isNoGyro(context)) {
-            DebugAimController()
-        } else {
-            null
-        }
-    }
-    val aimFlow = debugAim?.flow ?: debugOrientationFlow ?: tracker.orientation
-    LaunchedEffect(debugAim) {
-        val aim = debugAim ?: return@LaunchedEffect
-        tracker.orientation.collect { sample -> aim.onBase(sample) }
-    }
     // Held as a State rather than read with `by`: touching `.value` here would
     // recompose the whole screen at the sensor's rate. Only the overlay's draw
     // lambda reads it.
-    val orientationState = aimFlow.collectAsStateWithLifecycle()
+    val orientationState = tracker.orientation.collectAsStateWithLifecycle()
     val guidance = rememberGuidanceFeedback()
     val deviceProfile = remember {
         val base = SphereDeviceProfile.forDevice(context)
@@ -677,7 +637,7 @@ fun PhotoSphereCameraScreen(
     // Bind preview + capture once per lifecycle owner. CameraX unbinds on its own
     // when that lifecycle is destroyed. Re-keyed on [bindAttempt] so a failed
     // bind can be retried without leaving and re-entering the screen.
-    LaunchedEffect(lifecycleOwner, previewView, bindAttempt, debugAim) {
+    LaunchedEffect(lifecycleOwner, previewView, bindAttempt) {
         cameraError = null
         isThreeALocked = false
         hasLockedOnce = false
@@ -801,11 +761,6 @@ fun PhotoSphereCameraScreen(
             .apply {
                 setSurfaceProvider(previewView.surfaceProvider)
             }
-        val debugAnalysis = if (debugAim != null) {
-            DebugVisualAim.createAnalysis { delta -> debugAim.onVisual(delta) }
-        } else {
-            null
-        }
         val capture = ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             // Frames are stitched, so a flash firing on some of them would leave
@@ -837,15 +792,15 @@ fun PhotoSphereCameraScreen(
 
         try {
             cameraProvider.unbindAll()
-            val useCases = listOfNotNull(preview, capture, debugAnalysis).toTypedArray()
             val camera = try {
-                cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases)
+                cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, capture)
             } catch (e: Exception) {
                 Logging.w("Widest camera unavailable, binding the default", e)
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
-                    *useCases,
+                    preview,
+                    capture,
                 )
             }
             imageCapture = capture
@@ -978,7 +933,7 @@ fun PhotoSphereCameraScreen(
         // Collecting suspends across the shutter, which is what keeps a second
         // capture from starting while one is still being written — the
         // StateFlow simply conflates the samples that arrive meanwhile.
-        aimFlow.collect { orientation ->
+        tracker.orientation.collect { orientation ->
             accuracy = orientation.accuracy
 
             val decision = coordinator.onSample(
@@ -1002,10 +957,7 @@ fun PhotoSphereCameraScreen(
                     val startYaw =
                         if (planStartYawDegrees.isNaN()) yawNow else planStartYawDegrees
                     planStartYawDegrees = startYaw
-                    val plan = if (BuildConfig.DEBUG && DebugOrientationSupport.isNoGyro(context)) {
-                        // Only the no-gyro debug path needs the denser rings. A
-                        // phone with a gyroscope keeps the shipped plan, exactly
-                        // as it was in v0.0.6-beta.
+                    val plan = if (BuildConfig.DEBUG) {
                         DebugTargetPlans.fullSphere(currentFieldOfView, startYaw = startYaw)
                     } else {
                         SphereTargetPlan.createForFieldOfView(
@@ -1063,7 +1015,7 @@ fun PhotoSphereCameraScreen(
                             buffer = buffer,
                             index = decision.index,
                             dwellOrientation = decision.pose,
-                            currentOrientation = { aimFlow.value },
+                            currentOrientation = { tracker.orientation.value },
                             nightConfig = deviceProfile.nightMode!!,
                         )
                     } else {
@@ -1073,7 +1025,7 @@ fun PhotoSphereCameraScreen(
                             buffer = buffer,
                             index = decision.index,
                             dwellOrientation = decision.pose,
-                            currentOrientation = { aimFlow.value },
+                            currentOrientation = { tracker.orientation.value },
                             burstPerTarget = deviceProfile.burstPerTarget,
                         )
                     }
@@ -1095,11 +1047,10 @@ fun PhotoSphereCameraScreen(
                                     "basis=${decision.pose.cameraBasis?.joinToString(prefix = "[", postfix = "]") { "%.3f".format(it) } ?: "none"}" +
                                     (if (nightModeActive) " [night]" else "")
                             )
-                            debugAim?.onCaptured()
                             val advanced = coordinator.onCaptured(
                                 token = decision.token,
                                 captured = buffer.frames.value.mapTo(HashSet()) { it.index },
-                                orientation = aimFlow.value,
+                                orientation = tracker.orientation.value,
                             )
                         }
                         .onFailure { error ->
@@ -1499,18 +1450,7 @@ fun PhotoSphereCameraScreen(
                             )
                         }
                     }
-                }
-                .then(
-                    if (debugAim != null) {
-                        Modifier.pointerInput(Unit) {
-                            detectDragGestures { _, dragAmount ->
-                                debugAim.onTouch(dragAmount.x, dragAmount.y)
-                            }
-                        }
-                    } else {
-                        Modifier
-                    }
-                ),
+                },
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -1659,32 +1599,6 @@ fun PhotoSphereCameraScreen(
                 )
             }
         }
-    }
-
-    if (showNoGyroDialog) {
-        AlertDialog(
-            onDismissRequest = { showNoGyroDialog = false },
-            title = { Text("No gyroscope detected") },
-            text = {
-                Text(
-                    "You do not have gyroscope so you need to drag " +
-                        "the viewfinder to move the reticle onto the yellow target.",
-                )
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { showNoGyroDialog = false }) { Text("Discard") }
-                    TextButton(onClick = { showNoGyroDialog = false }) { Text("OK") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    context.getSharedPreferences(NO_GYRO_PREFS, Context.MODE_PRIVATE)
-                        .edit().putBoolean(NO_GYRO_DONT_SHOW, true).apply()
-                    showNoGyroDialog = false
-                }) { Text("Don't show again") }
-            },
-        )
     }
 }
 

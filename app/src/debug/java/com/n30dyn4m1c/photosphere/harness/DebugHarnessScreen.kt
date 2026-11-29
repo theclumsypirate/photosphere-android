@@ -50,7 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.exifinterface.media.ExifInterface
 import com.n30dyn4m1c.photosphere.camera.DebugHarnessCameraScreen
-import com.n30dyn4m1c.photosphere.camera.DebugOrientationSupport
 import com.n30dyn4m1c.photosphere.camera.rememberSphereOptics
 import com.n30dyn4m1c.photosphere.stitching.CameraPose
 import com.n30dyn4m1c.photosphere.stitching.SphereFrame
@@ -129,21 +128,16 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
                     )
                 }.getOrNull()
             }
-            val visualReport = withContext(Dispatchers.IO) {
-                runCatching { DebugVisualMotionDiagnostics.report(files) }
-                    .getOrNull() ?: "Visual motion: unavailable"
-            }
             coverageReport = coverage?.summary
             state = state.copy(
                 running = true,
-                message = "Coverage ${coverage?.let { "${(it.coverage * 100).toInt()}%" } ?: "unknown"}. $visualReport. Running all harness tests...",
+                message = "Coverage ${coverage?.let { "${(it.coverage * 100).toInt()}%" } ?: "unknown"}. Running all harness tests...",
                 results = emptyList(),
                 bestId = null,
             )
             val final = DebugHarnessRunner.run(context, frames, optics.fieldOfView, optics) { state = it }
             state = final.copy(
-                message = final.message + " | " + (coverageReport ?: "No coverage report") +
-                    " | $visualReport",
+                message = final.message + " | " + (coverageReport ?: "No coverage report"),
             )
         }
     }
@@ -212,14 +206,6 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
                     Text(
                         "Debug-only stitch harness. Pick photos or capture with camera; after camera capture it auto-runs all stitch tests (seams, refinement, distortion, block exposure, warp, graph, perceptual seam, moving mask, color debug, resolution/unsharp). Scores and swipe-compares equirectangular results.",
                         style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                item {
-                    Text(
-                        if (DebugOrientationSupport.isNoGyro(context))
-                            "No gyroscope detected: the debug viewfinder keeps the yellow target dot static."
-                        else "Gyroscope detected: the shipped viewfinder smoothing is active.",
-                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 item {
