@@ -303,9 +303,17 @@ fun ImportPhotosScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    if (currentProgress.total > 0) {
+                        CircularProgressIndicator(
+                            progress = { currentProgress.displayFraction },
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
                     Text(
-                        text = currentProgress.stageLabel(),
+                        text = currentProgress.stageLabel() +
+                            " - ${currentProgress.remainingPercent}% left",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center,

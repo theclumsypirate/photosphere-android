@@ -2654,7 +2654,7 @@ fun StitchingDialog(
                 // beside the text: a stitch is minutes of a blocked screen, and
                 // the one thing the user wants from it is visible evidence that
                 // it is still moving.
-                val fraction = progress.fraction
+                val shownFraction = if (progress.total > 0) progress.displayFraction else null
                 Box(contentAlignment = Alignment.Center) {
                     // A full-circle track behind the sweep, so an early stage at
                     // 4% still reads as a ring rather than as a stray tick.
@@ -2666,12 +2666,12 @@ fun StitchingDialog(
                         strokeCap = StrokeCap.Round,
                         gapSize = 0.dp,
                     )
-                    if (fraction != null) {
+                    if (shownFraction != null) {
                         // Animated so the ring sweeps between stages instead of
                         // teleporting: the stages are coarse, and a jump from
                         // "reading" to "blending" looks like a glitch.
                         val animated by animateFloatAsState(
-                            targetValue = fraction,
+                            targetValue = shownFraction,
                             animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
                             label = "stitch-progress",
                         )
@@ -2718,6 +2718,19 @@ fun StitchingDialog(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    if (shownFraction != null) {
+                        Text(
+                            text = if (progress.total > 0) {
+                                "${progress.completed}/${progress.total} units, " +
+                                    "${progress.remainingPercent}% left"
+                            } else {
+                                "${progress.remainingPercent}% left"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )

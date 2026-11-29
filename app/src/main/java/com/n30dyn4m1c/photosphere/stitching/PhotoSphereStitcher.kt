@@ -135,6 +135,14 @@ data class StitchProgress(
     val fraction: Float?
         get() = if (total > 0) (completed.toFloat() / total).coerceIn(0f, 1f) else null
 
+    /** A usable fraction even for stages that have no unit counter. */
+    val displayFraction: Float
+        get() = fraction ?: 0f
+
+    /** How much of the current stitch is still left, in percent. */
+    val remainingPercent: Int
+        get() = ((1f - displayFraction) * 100).roundToInt()
+
     companion object {
         val Preparing = StitchProgress(StitchStage.Preparing)
     }
