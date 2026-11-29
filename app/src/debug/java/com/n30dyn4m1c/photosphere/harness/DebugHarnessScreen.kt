@@ -248,6 +248,21 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text("${state.completed}/${state.total} ${state.currentLabel}")
+                            if (state.stitchTotal > 0) {
+                                val fraction = state.stitchFraction
+                                    ?: (state.stitchCompleted.toFloat() / state.stitchTotal)
+                                val remaining = ((1f - fraction.coerceIn(0f, 1f)) * 100).toInt()
+                                LinearProgressIndicator(
+                                    progress = { fraction.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    "Stitch ${state.stitchStage}: " +
+                                        "${state.stitchCompleted}/${state.stitchTotal} units, " +
+                                        "$remaining% left",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
                 }

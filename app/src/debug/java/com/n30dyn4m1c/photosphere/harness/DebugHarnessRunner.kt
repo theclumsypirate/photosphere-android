@@ -123,6 +123,15 @@ internal object DebugHarnessRunner {
                 graphSubsetSelection = cfg.graphSubsetSelection,
                 localWarpAlignment = cfg.localWarpAlignment,
                 perceptualSeamCost = cfg.perceptualSeamCost,
+                onProgress = { progress ->
+                    state = state.copy(
+                        stitchStage = progress.stage.name,
+                        stitchCompleted = progress.completed,
+                        stitchTotal = progress.total,
+                        stitchFraction = progress.fraction,
+                    )
+                    onState(state)
+                },
             )
             val runtime = System.currentTimeMillis() - started
             val result = stitched.fold(

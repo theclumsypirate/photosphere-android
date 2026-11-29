@@ -30,6 +30,9 @@ import kotlin.math.tan
 
 private const val TAG = "PhotoSphereStitcher"
 
+/** Debug-only output cap. A 4096 px sphere with 38 frames takes minutes on low-end phones. */
+private const val DEBUG_MAX_OUTPUT_WIDTH = 2048
+
 /** Debug palette for [PhotoSphereStitcher.stitchPhotos]' colour-frames mode. */
 private val DEBUG_FRAME_COLORS = listOf(
     Scalar(90.0, 30.0, 230.0),   // blue
@@ -425,7 +428,12 @@ object PhotoSphereStitcher {
             // The canvas is sized to the detail the frames actually carry: a
             // frame is worth `width / horizontal fov` pixels per degree, and 360°
             // of that is as wide as the sphere can be without inventing pixels.
-            var canvasWidth = maxOutputWidth
+            val effectiveMaxOutputWidth = if (BuildConfig.DEBUG) {
+                minOf(maxOutputWidth, DEBUG_MAX_OUTPUT_WIDTH)
+            } else {
+                maxOutputWidth
+            }
+            var canvasWidth = effectiveMaxOutputWidth
 
             // The field of view describes the *upright* frame, as captured on
             // the portrait-locked display. It is checked once, against the first

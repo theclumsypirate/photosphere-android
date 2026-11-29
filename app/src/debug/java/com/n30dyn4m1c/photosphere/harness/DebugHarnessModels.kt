@@ -49,6 +49,10 @@ internal data class HarnessRunState(
     val results: List<HarnessResult> = emptyList(),
     val bestId: String? = null,
     val message: String? = null,
+    val stitchStage: String = "",
+    val stitchCompleted: Int = 0,
+    val stitchTotal: Int = 0,
+    val stitchFraction: Float? = null,
 )
 
 internal fun Bitmap.safeRecycle() {
