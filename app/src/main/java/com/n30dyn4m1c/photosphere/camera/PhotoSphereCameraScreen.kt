@@ -672,9 +672,8 @@ fun PhotoSphereCameraScreen(
         // exposure and low ISO chosen for a bright scene), so a dark scene never
         // brightens and the night viewfinder stays black. The session starts
         // with the 3A running, waits for it to converge on the scene, and locks
-        // to the values it settled on (see [lockThreeA]). The stills carry the
-        // same locks so a capture fired mid-convergence cannot walk away from
-        // what the viewfinder is showing.
+        // to the values it settled on (see [lockThreeA]). Stills inherit these
+        // session-level locks, and none is taken before the first lock.
         //
         // Both holders are atomic: the convergence callback runs on the camera
         // thread while the bind (and the 6 s timeout fallback) run on the main
