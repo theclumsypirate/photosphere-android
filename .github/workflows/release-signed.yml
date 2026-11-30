@@ -277,7 +277,7 @@ jobs:
 
       - name: Create GitHub Release
         if: ${{ !inputs.upload_artifact_only }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Photo Sphere v${{ steps.version.outputs.name }}
