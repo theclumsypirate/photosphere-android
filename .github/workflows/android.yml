@@ -2,7 +2,8 @@ name: build-debug
 
 # Builds the debug APKs. The APKs are uploaded as workflow artifacts, so a
 # device can be tested against without a local Android SDK: download, unzip,
-# `adb install`. Runs only manually or on pull requests, never on push.
+# `adb install`. Runs on manual dispatch, and on pull requests from outside
+# collaborators. PRs from the repo owner, members and collaborators skip it.
 #
 # The Gradle output is also written to a log artifact, so the full transcript
 # stays downloadable without cluttering the run summary.
@@ -16,6 +17,12 @@ concurrency:
 
 jobs:
   build:
+    # Manual runs always build. PRs build only when the author is not part of
+    # this repo, so our own PRs stay fast.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+        github.event.pull_request.author_association)
     runs-on: ubuntu-latest
     env:
       BUILD_LOG: build-debug.log

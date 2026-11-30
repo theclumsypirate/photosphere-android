@@ -65,24 +65,73 @@ local.properties
 /markdown orbit/
 
 # Secrets, credentials and PII: never committed, no exceptions.
+# Environment and dotfile secrets.
 .env
 .env.*
+*.env
+*.env.*
+.envrc
+.envrc.*
+.netrc
+_netrc
+.git-credentials
+.npmrc
+.pypirc
+.boto/
+.aws/
+.ssh/
+google-services.json
+GoogleService-Info.plist
+.firebase/
+
+# Private keys and certificates.
 *.pem
 *.key
 *.p12
 *.pfx
 *.asc
 *.gpg
-*credentials*.json
-*secret*.json
-*token*.txt
-*token*.json
+*.jks
+*.keystore
+*.kdbx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# Token, password and credential files by name.
+*token*
+*secret*
+*credential*
+*password*
+*.token
+*.secret
+*.credentials
 .tokens
+.tokens/
 .secrets/
 secrets/
 credentials/
-google-services.json
-GoogleService-Info.plist
+
+# Logs and reports can contain names, paths, tokens and device identifiers.
+*.log
+*.log.*
+*app-report*
+*report-*.txt
+*report-*.json
+/logs/
+/reports/
+**/logs/
+**/reports/
+
+# Personal media and capture bundles. Keep these only in ignored folders.
+*.heic
+*.HEIC
+*.mov
+*.MOV
+*.apk.zip
+*aab.zip
+*capture*.zip
+*photos*.zip
 
 #ippi offline stitcher outputs: personal photos, never in the repo
 tools/offline_stitch/*.jpg
