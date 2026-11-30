@@ -2,12 +2,11 @@ name: build-debug
 
 # Builds the debug APKs. The APKs are uploaded as workflow artifacts, so a
 # device can be tested against without a local Android SDK: download, unzip,
-# `adb install`. Runs only manually or on pull requests, never on push.
+# `adb install`. Runs only on manual dispatch, never on push or pull request.
 #
 # The Gradle output is also written to a log artifact, so the full transcript
 # stays downloadable without cluttering the run summary.
 on:
-  pull_request:
   workflow_dispatch:
 
 concurrency:
