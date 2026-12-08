@@ -33,6 +33,13 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.PhotoSphere" />
 
+        <activity
+            android:name=".panorama.PanoramaDebugActivity"
+            android:exported="false"
+            android:label="Panorama (debug)"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.PhotoSphere" />
+
     </application>
 
 </manifest>
