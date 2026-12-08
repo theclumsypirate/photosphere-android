@@ -2,6 +2,7 @@ package com.n30dyn4m1c.photosphere.importer
 import com.n30dyn4m1c.photosphere.util.Logging
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -20,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -290,6 +292,35 @@ fun ImportPhotosScreen(
         job.start()
     }
 
+    /**
+     * Debug only: hand the picked photos to the experimental panorama lab.
+     *
+     * The lab lives in the debug source set, so this reaches it by class name
+     * rather than by an import. Release never takes this branch, and the
+     * activity is not in the release manifest either.
+     */
+    fun startDebugPanorama() {
+        val files = picked
+        if (!BuildConfig.DEBUG) return
+        if (files.isEmpty() || stitchJob != null) return
+        runCatching {
+            context.startActivity(
+                Intent()
+                    .setClassName(
+                        context,
+                        "com.n30dyn4m1c.photosphere.panorama" +
+                            ".PanoramaDebugActivity",
+                    )
+                    .putStringArrayListExtra(
+                        "com.n30dyn4m1c.photosphere.panorama.FRAMES",
+                        ArrayList(files.map { it.absolutePath }),
+                    ),
+            )
+        }.onFailure { failure ->
+            Logging.w("Debug panorama entry failed", failure)
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = Color.Black,
@@ -416,6 +447,24 @@ fun ImportPhotosScreen(
                             text = stringResource(R.string.import_stitch, picked.size),
                             style = MaterialTheme.typography.titleMedium,
                         )
+                    }
+                    // Debug only: same photos, the experimental AnyStitch-style
+                    // panorama path instead of the sphere path. Release never
+                    // shows this button.
+                    if (BuildConfig.DEBUG) {
+                        OutlinedButton(
+                            onClick = { startDebugPanorama() },
+                            shape = PillShape,
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .fillMaxWidth()
+                                .height(48.dp),
+                        ) {
+                            Text(
+                                text = "Stitch as panorama (debug)",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
                     }
                     // Same three strategies as capture's debug toggle, so one
                     // import can be re-run with each on the same photos.
