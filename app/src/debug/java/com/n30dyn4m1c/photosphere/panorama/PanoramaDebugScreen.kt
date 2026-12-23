@@ -157,11 +157,7 @@ fun PanoramaDebugScreen(
             }
             // Only drop older run directories once the new set is picked, so
             // an older selection is never deleted while it may still be used.
-            root.listFiles()?.forEach { entry ->
-                if (entry != dir && entry.name.startsWith("run_")) {
-                    entry.deleteRecursively()
-                }
-            }
+            sweepOldPanoramaRuns(root, dir)
         }
     }
 
@@ -407,7 +403,15 @@ private fun saveCylindricalPanorama(
     )
 }
 
-private fun copyUri(context: Context, uri: Uri, destination: File): File? {
+internal fun sweepOldPanoramaRuns(root: File, keep: File) {
+    root.listFiles()?.forEach { entry ->
+        if (entry != keep && entry.name.startsWith("run_")) {
+            entry.deleteRecursively()
+        }
+    }
+}
+
+internal fun copyUri(context: Context, uri: Uri, destination: File): File? {
     val partial = File(destination.parentFile, destination.name + ".part")
     return try {
         context.contentResolver.openInputStream(uri)?.use { input ->

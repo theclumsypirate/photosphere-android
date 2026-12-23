@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.n30dyn4m1c.photosphere.camera.FieldOfView
 import com.n30dyn4m1c.photosphere.camera.SphereOptics
+import com.n30dyn4m1c.photosphere.panorama.PanoramaPhotoStitcher
 import com.n30dyn4m1c.photosphere.stitching.CameraPose
 import com.n30dyn4m1c.photosphere.stitching.PhotoSphereStitcher
 import com.n30dyn4m1c.photosphere.stitching.SeamMode
@@ -152,7 +153,107 @@ internal object DebugHarnessRunner {
             state = state.copy(completed = i + 1, results = results.toList(), bestId = best)
             onState(state)
         }
-        state.copy(running = false, currentLabel = "Done", message = "Best: #${state.bestId}")
+        val pano = if (frames.size >= PanoramaPhotoStitcher.MIN_FRAMES) {
+            runPanoramaChecks(context, frames.map { it.file }, state, onState)
+        } else {
+            state
+        }
+        val summary = buildString {
+            append("Best: #${pano.bestId}")
+            if (pano.panoramaResults.isNotEmpty()) {
+                append(" | ")
+                append(panoramaSummary(pano.panoramaResults))
+            }
+        }
+        val done = pano.copy(
+            running = false,
+            currentLabel = "Done",
+            panoramaCurrentLabel = "",
+            message = summary,
+        )
+        onState(done)
+        done
+    }
+
+    /** Runs only the debug panorama checks on picked or captured photos. */
+    suspend fun runPanorama(
+        context: Context,
+        files: List<File>,
+        onState: (HarnessRunState) -> Unit,
+    ): HarnessRunState = withContext(Dispatchers.Default) {
+        val total = PanoramaHarnessChecks.checkNames.size
+        var current = HarnessRunState(
+            running = true,
+            currentLabel = "Panorama checks",
+            panoramaTotal = total,
+            panoramaCurrentLabel = PanoramaHarnessChecks.checkNames.first(),
+            message = "Running panorama checks on ${files.size} photos...",
+        )
+        onState(current)
+        current = if (files.size >= PanoramaPhotoStitcher.MIN_FRAMES) {
+            runPanoramaChecks(context, files, current, onState)
+        } else {
+            current
+        }
+        val message = if (current.panoramaResults.isNotEmpty()) {
+            panoramaSummary(current.panoramaResults)
+        } else {
+            "Need at least ${PanoramaPhotoStitcher.MIN_FRAMES} photos for " +
+                "panorama checks"
+        }
+        val done = current.copy(
+            running = false,
+            currentLabel = "Done",
+            panoramaCurrentLabel = "",
+            message = message,
+        )
+        onState(done)
+        done
+    }
+
+    private suspend fun runPanoramaChecks(
+        context: Context,
+        files: List<File>,
+        start: HarnessRunState,
+        onState: (HarnessRunState) -> Unit,
+    ): HarnessRunState {
+        val total = PanoramaHarnessChecks.checkNames.size
+        var current = start.copy(
+            panoramaResults = emptyList(),
+            panoramaCompleted = 0,
+            panoramaTotal = total,
+            panoramaCurrentLabel = PanoramaHarnessChecks.checkNames.first(),
+            currentLabel = "Panorama: ${PanoramaHarnessChecks.checkNames.first()}",
+        )
+        onState(current)
+        val results = PanoramaHarnessChecks.run(context, files) {
+                completed, _, label, checks ->
+            current = current.copy(
+                panoramaCompleted = completed,
+                panoramaTotal = total,
+                panoramaCurrentLabel = label,
+                panoramaResults = checks,
+                currentLabel = "Panorama: $label",
+            )
+            onState(current)
+        }
+        current = current.copy(
+            panoramaResults = results,
+            panoramaCompleted = results.size,
+            panoramaTotal = total,
+            panoramaCurrentLabel = "",
+            currentLabel = "Panorama checks done",
+        )
+        onState(current)
+        return current
+    }
+
+    private fun panoramaSummary(results: List<PanoramaCheckResult>): String {
+        val passed = results.count { it.passed && !it.skipped }
+        val failed = results.count { !it.passed && !it.skipped }
+        val skipped = results.count { it.skipped }
+        return "Panorama checks: $passed passed, $failed failed, " +
+            "$skipped skipped"
     }
 
     private fun score(m: HarnessMetrics, config: HarnessConfig): Float {
