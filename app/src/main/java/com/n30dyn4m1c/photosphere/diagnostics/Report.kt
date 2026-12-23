@@ -92,6 +92,12 @@ object Report {
                     append(optics)
                     appendLine(divider())
                 }
+                harnessLog(context)?.let { log ->
+                    appendLine("== Harness run log (debug)")
+                    append(log)
+                    if (!log.endsWith("\n")) appendLine()
+                    appendLine(divider())
+                }
             }
 
             appendLine("== What is left in the system log")
@@ -191,6 +197,30 @@ object Report {
         }.getOrElse { "Run ${run.name}: could not be read: ${it.message}\n" }
     }
 
+    /**
+     * Debug only: the latest harness run summary, written by the debug
+     * harness beside its result images. This puts the stitch config scores,
+     * panorama check pass/fail details and timings in the Settings export
+     * even when logcat has rotated. Absent when no harness run has happened.
+     */
+    private fun harnessLog(context: Context): String? {
+        val file = File(
+            File(context.cacheDir, HARNESS_DIR),
+            HARNESS_LOG_FILE,
+        )
+        if (!file.isFile) return null
+        return runCatching {
+            val text = file.readText()
+            if (text.length > HARNESS_LOG_LIMIT) {
+                text.takeLast(HARNESS_LOG_LIMIT)
+            } else {
+                text
+            }
+        }.getOrElse {
+            "Could not read harness log: ${it.message}\n"
+        }
+    }
+
     private fun log(): String = runCatching {
         val process = ProcessBuilder(
             "logcat", "-d", "-v", "threadtime", "-b", "main,system,crash", "-t", LOG_LINES.toString(),
@@ -233,6 +263,9 @@ object Report {
     private const val EXTENDED_OPTICS_FILE = "optics.txt"
     private const val EXTENDED_FRAME_PREFIX = "extended_"
     private const val EXTENDED_RAW_FILE = "reference_raw.jpg"
+    private const val HARNESS_DIR = "harness_results"
+    private const val HARNESS_LOG_FILE = "harness_log.txt"
+    private const val HARNESS_LOG_LIMIT = 200_000
     private const val MIN_NAME = 3
     private const val DIVIDER_WIDTH = 64
 }
