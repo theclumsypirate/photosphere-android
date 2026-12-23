@@ -53,6 +53,7 @@ import com.n30dyn4m1c.photosphere.camera.DebugHarnessCameraScreen
 import com.n30dyn4m1c.photosphere.camera.rememberSphereOptics
 import com.n30dyn4m1c.photosphere.panorama.PanoramaPhotoStitcher
 import com.n30dyn4m1c.photosphere.stitching.CameraPose
+import com.n30dyn4m1c.photosphere.util.Logging
 import com.n30dyn4m1c.photosphere.stitching.SphereFrame
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -141,8 +142,11 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
                 panoramaCurrentLabel = "",
             )
             val final = DebugHarnessRunner.run(context, frames, optics.fieldOfView, optics) { state = it }
+            val coverageLine = coverageReport ?: "No coverage report"
+            DebugHarnessLog.append(context, "Coverage: $coverageLine")
+            Logging.i("Harness coverage: $coverageLine")
             state = final.copy(
-                message = final.message + " | " + (coverageReport ?: "No coverage report"),
+                message = final.message + " | " + coverageLine,
             )
         }
     }

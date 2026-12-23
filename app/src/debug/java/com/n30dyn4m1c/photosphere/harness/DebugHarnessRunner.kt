@@ -3,6 +3,7 @@ package com.n30dyn4m1c.photosphere.harness
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.exifinterface.media.ExifInterface
 import com.n30dyn4m1c.photosphere.camera.FieldOfView
 import com.n30dyn4m1c.photosphere.camera.SphereOptics
 import com.n30dyn4m1c.photosphere.panorama.PanoramaPhotoStitcher
@@ -112,6 +113,7 @@ internal object DebugHarnessRunner {
         Logging.i(
             "Harness run started: ${frames.size} photos, ${configs.size} stitch configs"
         )
+        logFramePoses(context, frames)
         val results = mutableListOf<HarnessResult>()
         var state = HarnessRunState(running = true, total = configs.size)
         onState(state)
@@ -220,6 +222,12 @@ internal object DebugHarnessRunner {
                 "Photos: ${files.size}",
             ),
         )
+        logPhotoMetadata(
+            context,
+            files,
+            "Panorama rotations are estimated from image features; " +
+                "EXIF 35 mm focal sets each frame's FOV when present",
+        )
         if (files.size < PanoramaPhotoStitcher.MIN_FRAMES) {
             val line = "Skipped: need at least " +
                 "${PanoramaPhotoStitcher.MIN_FRAMES} photos"
@@ -300,6 +308,136 @@ internal object DebugHarnessRunner {
 
     private fun stamp(): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+
+    private data class PhotoExif(
+        val width: Int,
+        val height: Int,
+        val orientation: Int,
+        val focal35: Double,
+        val poseYawPitchRoll: Triple<Double, Double, Double>?,
+        val hfov: Double?,
+        val vfov: Double?,
+        val comment: String,
+    )
+
+    private fun readPhotoExif(file: File): PhotoExif {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val exif = runCatching { ExifInterface(file.absolutePath) }.getOrNull()
+        val comment = exif?.getAttribute(ExifInterface.TAG_USER_COMMENT).orEmpty()
+        val poseMatch = POSE_REGEX.find(comment)
+        val pose = poseMatch?.let {
+            Triple(
+                it.groupValues[1].toDouble(),
+                it.groupValues[2].toDouble(),
+                it.groupValues[3].toDouble(),
+            )
+        }
+        val fovMatch = FOV_REGEX.find(comment)
+        val orientation = runCatching {
+            exif?.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            ) ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val focal35 = runCatching {
+            exif?.getAttributeDouble(
+                ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+                0.0,
+            ) ?: 0.0
+        }.getOrDefault(0.0)
+        return PhotoExif(
+            width = bounds.outWidth.coerceAtLeast(0),
+            height = bounds.outHeight.coerceAtLeast(0),
+            orientation = orientation,
+            focal35 = focal35,
+            poseYawPitchRoll = pose,
+            hfov = fovMatch?.groupValues?.get(1)?.toDoubleOrNull(),
+            vfov = fovMatch?.groupValues?.get(2)?.toDoubleOrNull(),
+            comment = comment,
+        )
+    }
+
+    private fun photoFields(exif: PhotoExif): String {
+        val parts = mutableListOf(
+            "${exif.width}x${exif.height}",
+            "orientation=${exif.orientation}",
+        )
+        if (exif.focal35 > 1.0) {
+            parts += "focal35=%.2fmm".format(Locale.US, exif.focal35)
+        }
+        if (exif.hfov != null && exif.vfov != null) {
+            parts += "exifHfov=%.3f,exifVfov=%.3f".format(
+                Locale.US, exif.hfov, exif.vfov,
+            )
+        }
+        val pose = exif.poseYawPitchRoll
+        if (pose != null) {
+            parts += "exifPose=(yaw=%.3f,pitch=%.3f,roll=%.3f)".format(
+                Locale.US, pose.first, pose.second, pose.third,
+            )
+        } else {
+            parts += "exifPose=absent"
+        }
+        if (exif.comment.isNotBlank()) {
+            parts += "exifComment=\"${exif.comment.trim()}\""
+        }
+        return parts.joinToString(" ")
+    }
+
+    private fun logFramePoses(context: Context, frames: List<SphereFrame>) {
+        val metas = frames.map { readPhotoExif(it.file) }
+        val stamped = metas.count { it.poseYawPitchRoll != null }
+        val allStamped = stamped == frames.size
+        val header = if (allStamped) {
+            "Frame poses: all $stamped frames use real EXIF stamped coordinates"
+        } else {
+            "Frame poses: fallback ring used, only $stamped of " +
+                "${frames.size} frames carry EXIF coordinates"
+        }
+        DebugHarnessLog.append(context, header)
+        Logging.i("Harness $header")
+        frames.forEachIndexed { index, frame ->
+            val exif = metas[index]
+            val pose = frame.pose
+            val used = "usedPose=(yaw=%.3f,pitch=%.3f,roll=%.3f)".format(
+                Locale.US,
+                pose.yawDegrees.toDouble(),
+                pose.pitchDegrees.toDouble(),
+                pose.rollDegrees.toDouble(),
+            )
+            val source = if (allStamped) "exif" else "fallback-ring"
+            val line = "Photo ${index + 1}: ${frame.file.name} " +
+                "${photoFields(exif)} $used source=$source " +
+                "file=${frame.file.absolutePath}"
+            DebugHarnessLog.append(context, line)
+            Logging.i("Harness $line")
+        }
+    }
+
+    private fun logPhotoMetadata(
+        context: Context,
+        files: List<File>,
+        note: String,
+    ) {
+        val header = "Source photos: ${files.size}; $note"
+        DebugHarnessLog.append(context, header)
+        Logging.i("Harness $header")
+        files.forEachIndexed { index, file ->
+            val exif = readPhotoExif(file)
+            val line = "Photo ${index + 1}: ${file.name} " +
+                "${photoFields(exif)} file=${file.absolutePath}"
+            DebugHarnessLog.append(context, line)
+            Logging.i("Harness $line")
+        }
+    }
+
+    private val POSE_REGEX = Regex(
+        """yaw=(-?\d+(?:\.\d+)?);pitch=(-?\d+(?:\.\d+)?);roll=(-?\d+(?:\.\d+)?)"""
+    )
+    private val FOV_REGEX = Regex(
+        """hfov=(-?\d+(?:\.\d+)?);vfov=(-?\d+(?:\.\d+)?)"""
+    )
 
     private fun panoramaSummary(results: List<PanoramaCheckResult>): String {
         val passed = results.count { it.passed && !it.skipped }
