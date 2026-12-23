@@ -41,6 +41,14 @@ internal data class HarnessResult(
     val error: String? = null,
 )
 
+internal data class PanoramaCheckResult(
+    val name: String,
+    val passed: Boolean,
+    val skipped: Boolean = false,
+    val detail: String = "",
+    val runtimeMs: Long = 0,
+)
+
 internal data class HarnessRunState(
     val running: Boolean = false,
     val completed: Int = 0,
@@ -53,6 +61,10 @@ internal data class HarnessRunState(
     val stitchCompleted: Int = 0,
     val stitchTotal: Int = 0,
     val stitchFraction: Float? = null,
+    val panoramaResults: List<PanoramaCheckResult> = emptyList(),
+    val panoramaCompleted: Int = 0,
+    val panoramaTotal: Int = 0,
+    val panoramaCurrentLabel: String = "",
 )
 
 internal fun Bitmap.safeRecycle() {

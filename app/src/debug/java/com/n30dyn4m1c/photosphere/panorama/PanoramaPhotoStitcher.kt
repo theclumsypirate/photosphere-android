@@ -70,7 +70,7 @@ internal object PanoramaPhotoStitcher {
     const val MIN_FRAMES = 2
 
     /** Cap on the output canvas, so a full sweep cannot exhaust the heap. */
-    private const val MAX_OUTPUT_PIXELS = 2_000_000
+    internal const val MAX_OUTPUT_PIXELS = 2_000_000
 
     /** Above this many frames the inputs are read smaller. */
     private const val MANY_FRAMES = 6
@@ -1031,7 +1031,7 @@ internal object PanoramaPhotoStitcher {
      * Foreign photos usually carry the tag. Without EXIF, the caller falls back
      * to the median of the other frames or the 65 degree debug default.
      */
-    private fun horizontalFovFromExif(
+    internal fun horizontalFovFromExif(
         file: File,
         uprightWidth: Int,
         uprightHeight: Int,

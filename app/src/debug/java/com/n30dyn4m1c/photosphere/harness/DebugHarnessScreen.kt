@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.exifinterface.media.ExifInterface
 import com.n30dyn4m1c.photosphere.camera.DebugHarnessCameraScreen
 import com.n30dyn4m1c.photosphere.camera.rememberSphereOptics
+import com.n30dyn4m1c.photosphere.panorama.PanoramaPhotoStitcher
 import com.n30dyn4m1c.photosphere.stitching.CameraPose
 import com.n30dyn4m1c.photosphere.stitching.SphereFrame
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +135,10 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
                 message = "Coverage ${coverage?.let { "${(it.coverage * 100).toInt()}%" } ?: "unknown"}. Running all harness tests...",
                 results = emptyList(),
                 bestId = null,
+                panoramaResults = emptyList(),
+                panoramaCompleted = 0,
+                panoramaTotal = 0,
+                panoramaCurrentLabel = "",
             )
             val final = DebugHarnessRunner.run(context, frames, optics.fieldOfView, optics) { state = it }
             state = final.copy(
@@ -144,6 +149,17 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
 
     fun runHarness() {
         runHarnessOn(pickedFiles)
+    }
+
+    fun runPanoramaOn(files: List<File>) {
+        if (files.size < PanoramaPhotoStitcher.MIN_FRAMES ||
+            state.running
+        ) return
+        scope.launch {
+            state = DebugHarnessRunner.runPanorama(context, files) {
+                state = it
+            }
+        }
     }
 
     if (showCamera) {
@@ -204,7 +220,7 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
             ) {
                 item {
                     Text(
-                        "Debug-only stitch harness. Pick photos or capture with camera; after camera capture it auto-runs all stitch tests (seams, refinement, distortion, block exposure, warp, graph, perceptual seam, moving mask, color debug, resolution/unsharp). Scores and swipe-compares equirectangular results.",
+                        "Debug-only stitch harness. Pick photos or capture with camera; after camera capture it auto-runs all stitch tests (seams, refinement, distortion, block exposure, warp, graph, perceptual seam, moving mask, color debug, resolution/unsharp). Scores and swipe-compares equirectangular results. The panorama checks run on the same real picked photos: cylindrical and equirectangular stitches, rotated picker order, cancellation, EXIF focal, geometry guards, GPano output and atomic copying.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -224,9 +240,18 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
                                 Text(if (state.running) "Running..." else "Run harness tests")
                             }
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { runPanoramaOn(pickedFiles) },
+                                enabled = pickedFiles.size >= PanoramaPhotoStitcher.MIN_FRAMES &&
+                                    !state.running,
+                            ) {
+                                Text("Run panorama checks")
+                            }
+                        }
                     }
                 }
-                if (state.running || state.total > 0) {
+                if (state.total > 0) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             LinearProgressIndicator(
@@ -252,6 +277,24 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+                if (state.panoramaTotal > 0) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    state.panoramaCompleted.toFloat() /
+                                        state.panoramaTotal.coerceAtLeast(1)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                "Panorama ${state.panoramaCompleted}/${state.panoramaTotal} " +
+                                    state.panoramaCurrentLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
                 state.message?.let { msg ->
                     item { Text(msg, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) }
                 }
@@ -272,8 +315,56 @@ fun DebugHarnessScreen(onBack: () -> Unit) {
                 itemsIndexed(ranked, key = { _, r -> r.config.id }) { _, r ->
                     ResultCard(r, best = r.config.id == state.bestId)
                 }
+                if (state.panoramaResults.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Panorama checks (debug, real picked photos)",
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+                    itemsIndexed(
+                        state.panoramaResults,
+                        key = { _, r -> "pano_${r.name}" },
+                    ) { _, r -> PanoramaCheckCard(r) }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun PanoramaCheckCard(r: PanoramaCheckResult) {
+    val status = when {
+        r.skipped -> "SKIP"
+        r.passed -> "PASS"
+        else -> "FAIL"
+    }
+    val color = when {
+        r.skipped -> MaterialTheme.colorScheme.outline
+        r.passed -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.error
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, color)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$status ${r.name}",
+                color = color,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "${r.runtimeMs} ms",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Text(r.detail, style = MaterialTheme.typography.bodySmall)
     }
 }
 
