@@ -10,12 +10,16 @@ import com.n30dyn4m1c.photosphere.stitching.CameraPose
 import com.n30dyn4m1c.photosphere.stitching.PhotoSphereStitcher
 import com.n30dyn4m1c.photosphere.stitching.SeamMode
 import com.n30dyn4m1c.photosphere.stitching.SphereFrame
+import com.n30dyn4m1c.photosphere.util.Logging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.max
@@ -98,6 +102,16 @@ internal object DebugHarnessRunner {
         val outDir = File(context.cacheDir, "harness_results").apply {
             deleteRecursively(); mkdirs()
         }
+        DebugHarnessLog.reset(
+            context,
+            listOf(
+                "Harness run ${stamp()}",
+                "Photos: ${frames.size}, stitch configs: ${configs.size}",
+            ),
+        )
+        Logging.i(
+            "Harness run started: ${frames.size} photos, ${configs.size} stitch configs"
+        )
         val results = mutableListOf<HarnessResult>()
         var state = HarnessRunState(running = true, total = configs.size)
         onState(state)
@@ -149,10 +163,27 @@ internal object DebugHarnessRunner {
                 }
             )
             results += result
+            val line = if (result.error != null) {
+                "#${cfg.id} ${cfg.label}: ERROR ${result.error} (${runtime} ms)"
+            } else {
+                "#${cfg.id} ${cfg.label}: score=" +
+                    "${"%.1f".format(result.score)} coverage=" +
+                    "${"%.1f".format(result.metrics.coverage * 100)}% sharp=" +
+                    "${"%.1f".format(result.metrics.sharpness)} seam=" +
+                    "${"%.2f".format(result.metrics.seamPenalty)} exposure=" +
+                    "${"%.2f".format(result.metrics.exposureBalance)} " +
+                    "${result.width}x${result.height} " +
+                    "(${result.metrics.pixels} px, $runtime ms)"
+            }
+            DebugHarnessLog.append(context, line)
+            Logging.i("Harness $line")
             val best = results.filter { it.error == null }.maxByOrNull { it.score }?.config?.id
             state = state.copy(completed = i + 1, results = results.toList(), bestId = best)
             onState(state)
         }
+        val bestLine = "Best: #${state.bestId}"
+        DebugHarnessLog.append(context, bestLine)
+        Logging.i("Harness $bestLine")
         val pano = if (frames.size >= PanoramaPhotoStitcher.MIN_FRAMES) {
             runPanoramaChecks(context, frames.map { it.file }, state, onState)
         } else {
@@ -182,6 +213,19 @@ internal object DebugHarnessRunner {
         onState: (HarnessRunState) -> Unit,
     ): HarnessRunState = withContext(Dispatchers.Default) {
         val total = PanoramaHarnessChecks.checkNames.size
+        DebugHarnessLog.reset(
+            context,
+            listOf(
+                "Panorama checks ${stamp()}",
+                "Photos: ${files.size}",
+            ),
+        )
+        if (files.size < PanoramaPhotoStitcher.MIN_FRAMES) {
+            val line = "Skipped: need at least " +
+                "${PanoramaPhotoStitcher.MIN_FRAMES} photos"
+            DebugHarnessLog.append(context, line)
+            Logging.i("Harness $line")
+        }
         var current = HarnessRunState(
             running = true,
             currentLabel = "Panorama checks",
@@ -226,6 +270,9 @@ internal object DebugHarnessRunner {
             currentLabel = "Panorama: ${PanoramaHarnessChecks.checkNames.first()}",
         )
         onState(current)
+        val startLine = "Panorama checks on ${files.size} photos"
+        DebugHarnessLog.append(context, startLine)
+        Logging.i("Harness $startLine")
         val results = PanoramaHarnessChecks.run(context, files) {
                 completed, _, label, checks ->
             current = current.copy(
@@ -244,9 +291,15 @@ internal object DebugHarnessRunner {
             panoramaCurrentLabel = "",
             currentLabel = "Panorama checks done",
         )
+        val summary = panoramaSummary(results)
+        DebugHarnessLog.append(context, summary)
+        Logging.i("Harness $summary")
         onState(current)
         return current
     }
+
+    private fun stamp(): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
 
     private fun panoramaSummary(results: List<PanoramaCheckResult>): String {
         val passed = results.count { it.passed && !it.skipped }

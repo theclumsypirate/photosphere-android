@@ -474,6 +474,16 @@ private fun ExportRows(modifier: Modifier = Modifier) {
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
         )
+        if (BuildConfig.DEBUG) {
+            Text(
+                text = "Debug: the latest harness run log is included when " +
+                    "one has been run.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+        }
         Button(
             onClick = {
                 prepare { file ->

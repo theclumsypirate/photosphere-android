@@ -15,6 +15,7 @@ import com.n30dyn4m1c.photosphere.panorama.PanoramaStitchResult
 import com.n30dyn4m1c.photosphere.panorama.copyUri
 import com.n30dyn4m1c.photosphere.panorama.sweepOldPanoramaRuns
 import com.n30dyn4m1c.photosphere.stitching.StitchStage
+import com.n30dyn4m1c.photosphere.util.Logging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -80,13 +81,22 @@ internal object PanoramaHarnessChecks {
             } catch (error: Exception) {
                 Outcome(false, detail = error.message ?: error.javaClass.simpleName)
             }
+            val runtime = System.currentTimeMillis() - started
             results += PanoramaCheckResult(
                 name = name,
                 passed = outcome.passed,
                 skipped = outcome.skipped,
                 detail = outcome.detail,
-                runtimeMs = System.currentTimeMillis() - started,
+                runtimeMs = runtime,
             )
+            val status = when {
+                outcome.skipped -> "SKIP"
+                outcome.passed -> "PASS"
+                else -> "FAIL"
+            }
+            val line = "Panorama $status $name: ${outcome.detail} ($runtime ms)"
+            DebugHarnessLog.append(context, line)
+            Logging.i("Harness $line")
             onUpdate(results.size, checkNames.size, name, results.toList())
         }
 
