@@ -1,6 +1,7 @@
 package com.n30dyn4m1c.photosphere.panorama
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -33,6 +34,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,17 +52,23 @@ import com.n30dyn4m1c.photosphere.stitching.StitchStage
 import com.n30dyn4m1c.photosphere.util.Logging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Debug-only panorama lab.
  *
- * Pick photos shot by rotating the phone, choose the projection, stitch. The
- * result can be saved into the app's sphere store like any other panorama, so
- * the normal viewer opens it.
+ * Pick photos shot by rotating the phone, choose the projection, stitch. An
+ * equirectangular result can be saved into the sphere cache with a GPano
+ * region that matches what the canvas covers; a cylindrical result is saved
+ * as a plain JPEG because GPano only describes an equirectangular sphere.
  *
  * This screen never exists in a release build: the activity is declared in the
  * debug manifest only, and the import screen reaches it through a class-name
@@ -81,12 +89,24 @@ fun PanoramaDebugScreen(
     var result by remember { mutableStateOf<PanoramaStitchResult?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf(false) }
+    val savingGuard = remember { AtomicBoolean(false) }
+
+    val shownResult = result
+    DisposableEffect(shownResult) {
+        onDispose {
+            if (!savingGuard.get()) shownResult?.bitmap?.recycle()
+        }
+    }
 
     fun pickInto(dir: File) {
         result = null
         error = null
         message = null
-        picked = dir.listFiles()?.filter { it.isFile }?.sortedBy { it.name }
+        picked = dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".jpg") }
+            ?.sortedBy { it.name }
             ?: emptyList()
     }
 
@@ -94,41 +114,84 @@ fun PanoramaDebugScreen(
         ActivityResultContracts.PickMultipleVisualMedia(PanoramaPhotoStitcher.MAX_FRAMES)
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        copying = true
         scope.launch(Dispatchers.IO) {
-            val dir = File(File(context.cacheDir, "panorama_imports"),
-                "run_${System.currentTimeMillis()}")
-            dir.mkdirs()
-            uris.forEachIndexed { index, uri ->
-                copyUri(context, uri, File(dir, "photo_%02d.jpg".format(index)))
+            val root = File(context.cacheDir, "panorama_imports")
+            val stamp = System.currentTimeMillis()
+            var dir = File(root, "run_$stamp")
+            var suffix = 1
+            while (dir.exists()) {
+                dir = File(root, "run_${stamp}_${suffix++}")
             }
-            withContext(Dispatchers.Main) { pickInto(dir) }
+            if (!dir.mkdirs() && !dir.isDirectory) {
+                Logging.w("Debug panorama could not create ${dir.absolutePath}")
+                withContext(Dispatchers.Main) {
+                    copying = false
+                    error = "Could not create the panorama workspace"
+                }
+                return@launch
+            }
+            var copied = 0
+            try {
+                uris.forEachIndexed { index, uri ->
+                    ensureActive()
+                    val target = File(dir, "photo_%02d.jpg".format(index))
+                    if (copyUri(context, uri, target) != null) copied++
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Logging.w("Debug panorama could not copy picked photos", error)
+            }
+            if (copied == 0) {
+                dir.deleteRecursively()
+                withContext(Dispatchers.Main) {
+                    copying = false
+                    error = "Could not copy the picked photos"
+                }
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                pickInto(dir)
+                copying = false
+            }
+            // Only drop older run directories once the new set is picked, so
+            // an older selection is never deleted while it may still be used.
+            root.listFiles()?.forEach { entry ->
+                if (entry != dir && entry.name.startsWith("run_")) {
+                    entry.deleteRecursively()
+                }
+            }
         }
     }
 
     fun start() {
-        if (running || picked.size < PanoramaPhotoStitcher.MIN_FRAMES) return
+        if (running || saving || copying ||
+            picked.size < PanoramaPhotoStitcher.MIN_FRAMES
+        ) return
         result = null
         error = null
         message = null
         running = true
         progress = StitchProgress.Preparing
         scope.launch {
-            val outcome = runCatching {
-                PanoramaPhotoStitcher.stitch(
+            try {
+                val fresh = PanoramaPhotoStitcher.stitch(
                     files = picked,
                     projection = projection,
                     horizontalFovDegrees = null,
                     onProgress = { progress = it },
                 )
+                result = fresh
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Logging.e("Debug panorama failed", failure)
+                error = failure.message ?: failure.javaClass.simpleName
+            } finally {
+                running = false
+                progress = null
             }
-            running = false
-            progress = null
-            outcome.onSuccess { result = it }
-                .onFailure { failure ->
-                    if (failure is CancellationException) throw failure
-                    Logging.e("Debug panorama failed", failure)
-                    error = failure.message ?: failure.javaClass.simpleName
-                }
         }
     }
 
@@ -171,11 +234,12 @@ fun PanoramaDebugScreen(
                             ActivityResultContracts.PickVisualMedia.ImageOnly
                         )
                     )
-                }, enabled = !running) {
+                }, enabled = !running && !saving && !copying) {
                     Text("Pick photos (${picked.size})")
                 }
                 Button(onClick = { start() },
-                    enabled = !running && picked.size >= PanoramaPhotoStitcher.MIN_FRAMES) {
+                    enabled = !running && !saving && !copying &&
+                        picked.size >= PanoramaPhotoStitcher.MIN_FRAMES) {
                     Text("Stitch")
                 }
             }
@@ -184,13 +248,13 @@ fun PanoramaDebugScreen(
                 FilterChip(
                     selected = projection == PanoramaProjection.Cylindrical,
                     onClick = { projection = PanoramaProjection.Cylindrical },
-                    enabled = !running,
+                    enabled = !running && !saving && !copying,
                     label = { Text("Cylindrical") },
                 )
                 FilterChip(
                     selected = projection == PanoramaProjection.Equirectangular,
                     onClick = { projection = PanoramaProjection.Equirectangular },
-                    enabled = !running,
+                    enabled = !running && !saving && !copying,
                     label = { Text("Equirect") },
                 )
             }
@@ -248,23 +312,35 @@ fun PanoramaDebugScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
+                    Button(enabled = !saving && !copying, onClick = {
+                        if (saving || copying ||
+                            !savingGuard.compareAndSet(false, true)
+                        ) return@Button
+                        saving = true
                         scope.launch {
-                            val saved = runCatching {
-                                withContext(Dispatchers.IO) {
-                                    SphereImageStore.writeStitchedSphere(
-                                        context = context,
-                                        bitmap = finished.bitmap,
-                                    ).copy(diagnostics = finished.diagnostics)
+                            try {
+                                val sphere = withContext(Dispatchers.IO) {
+                                    val saved = finished.gpano?.let { gpano ->
+                                        SphereImageStore.writeStitchedSphere(
+                                            context = context,
+                                            bitmap = finished.bitmap,
+                                            gpano = gpano,
+                                        )
+                                    } ?: saveCylindricalPanorama(context, finished)
+                                    saved.copy(diagnostics = finished.diagnostics)
                                 }
-                            }
-                            saved.onSuccess {
-                                message = "Saved ${it.file.name} (${it.width}x${it.height})"
-                            }.onFailure {
-                                error = it.message ?: "Could not save"
+                                message = "Saved ${sphere.file.name} " +
+                                    "(${sphere.width}x${sphere.height})"
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                error = failure.message ?: "Could not save"
+                            } finally {
+                                saving = false
+                                savingGuard.set(false)
                             }
                         }
-                    }) { Text("Save to app gallery") }
+                    }) { Text(if (saving) "Saving..." else "Save to app gallery") }
                 }
                 Text(finished.diagnostics,
                     style = MaterialTheme.typography.bodySmall,
@@ -283,12 +359,70 @@ private fun stageLabel(stage: StitchStage): String = when (stage) {
     StitchStage.Projecting -> "Finishing"
 }
 
-private fun copyUri(context: Context, uri: Uri, destination: File): File? =
-    runCatching {
+/**
+ * Saves a cylindrical debug panorama as a plain JPEG in the sphere cache.
+ *
+ * GPano metadata only describes an equirectangular sphere, so a cylindrical
+ * projection must not carry it. The returned file is still in the sphere cache
+ * and is shown by the debug screen; viewers will open it as a flat image.
+ */
+private fun saveCylindricalPanorama(
+    context: Context,
+    finished: PanoramaStitchResult,
+): SphereImageStore.StitchedSphere {
+    val directory = File(context.cacheDir, SphereImageStore.SPHERES_DIRECTORY_NAME)
+    if (!directory.mkdirs() && !directory.isDirectory) {
+        throw IOException("Could not create the sphere cache")
+    }
+    val file = File(directory,
+        "sphere_pano_%s.jpg".format(System.currentTimeMillis()))
+    val temp = File(directory, file.name + ".tmp")
+    var moved = false
+    try {
+        FileOutputStream(temp).use { out ->
+            if (!finished.bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)) {
+                throw IOException("Could not encode the cylindrical panorama")
+            }
+        }
+        Files.move(temp.toPath(), file.toPath(),
+            StandardCopyOption.REPLACE_EXISTING)
+        moved = true
+    } finally {
+        if (!moved) temp.delete()
+    }
+    // Like the main sphere writer, keep only the newest finished sphere. The
+    // shared prefix lets the main stale sweep reclaim this debug output too.
+    directory.listFiles()?.forEach { stale ->
+        if (stale != file && stale.name.startsWith("sphere_") &&
+            stale.name.endsWith(".jpg")
+        ) {
+            stale.delete()
+        }
+    }
+    return SphereImageStore.StitchedSphere(
+        file = file,
+        width = finished.bitmap.width,
+        height = finished.bitmap.height,
+        diagnostics = finished.diagnostics,
+    )
+}
+
+private fun copyUri(context: Context, uri: Uri, destination: File): File? {
+    val partial = File(destination.parentFile, destination.name + ".part")
+    return try {
         context.contentResolver.openInputStream(uri)?.use { input ->
-            destination.outputStream().use { output -> input.copyTo(output) }
+            partial.outputStream().use { output -> input.copyTo(output) }
         } ?: throw IOException("Could not open $uri")
+        if (!partial.renameTo(destination)) {
+            throw IOException("Could not finalize $destination")
+        }
         destination
-    }.onFailure { error ->
+    } catch (cancelled: CancellationException) {
+        partial.delete()
+        throw cancelled
+    } catch (error: Exception) {
         Logging.w("Debug panorama could not copy $uri", error)
-    }.getOrNull()
+        partial.delete()
+        null
+    }
+}
