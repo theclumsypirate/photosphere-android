@@ -117,11 +117,20 @@ internal object PanoramaGeometry {
      * that is a reflection, not a rotation. AnyStitch fixes that by flipping
      * the last column, and so does this, because a reflection would mirror
      * the whole panorama.
+     *
+     * The iteration grows small singular values by about 1.5 each step, so a
+     * matrix far from orthogonal needs more than a handful of rounds. It runs
+     * up to 64 rounds and falls back to an orthonormal column basis when the
+     * matrix is too degenerate to converge. A near-zero matrix becomes the
+     * identity instead of an arbitrary or collapsed rotation.
      */
     fun orthonormalize(m: DoubleArray): DoubleArray {
+        var norm = 0.0
+        for (value in m) norm += value * value
+        if (!norm.isFinite() || norm < 1e-18) return identity()
         var r = m.copyOf()
-        var iteration = 0
-        while (iteration < 12) {
+        var converged = false
+        for (iteration in 0 until 64) {
             val mt = transpose(r)
             val mtm = multiply(mt, r)
             val residual = doubleArrayOf(
@@ -131,14 +140,21 @@ internal object PanoramaGeometry {
             )
             val next = multiply(r, residual)
             var error = 0.0
+            var finite = true
             for (i in 0 until 9) {
-                error += abs(next[i] * 0.5 - r[i])
+                val value = next[i] * 0.5
+                if (!value.isFinite()) finite = false
+                error += abs(value - r[i])
+                r[i] = value
             }
-            for (i in 0 until 9) {
-                r[i] = next[i] * 0.5
+            if (!finite) return identity()
+            if (error < 1e-12) {
+                converged = true
+                break
             }
-            iteration++
-            if (error < 1e-12) break
+        }
+        if (!converged) {
+            r = orthogonalFallback(m) ?: return identity()
         }
         if (determinant(r) < 0.0) {
             r[2] = -r[2]
@@ -146,6 +162,38 @@ internal object PanoramaGeometry {
             r[8] = -r[8]
         }
         return r
+    }
+
+    /** Normalized columns with the third rebuilt right handed, or null. */
+    private fun orthogonalFallback(m: DoubleArray): DoubleArray? {
+        var ax = m[0]
+        var ay = m[3]
+        var az = m[6]
+        var length = sqrt(ax * ax + ay * ay + az * az)
+        if (length < 1e-12) return null
+        ax /= length
+        ay /= length
+        az /= length
+        var bx = m[1]
+        var by = m[4]
+        var bz = m[7]
+        val dot = bx * ax + by * ay + bz * az
+        bx -= dot * ax
+        by -= dot * ay
+        bz -= dot * az
+        length = sqrt(bx * bx + by * by + bz * bz)
+        if (length < 1e-12) return null
+        bx /= length
+        by /= length
+        bz /= length
+        val cx = ay * bz - az * by
+        val cy = az * bx - ax * bz
+        val cz = ax * by - ay * bx
+        return doubleArrayOf(
+            ax, bx, cx,
+            ay, by, cy,
+            az, bz, cz,
+        )
     }
 
     /** The chordal mean of a set of rotations, as AnyStitch computes it. */
@@ -228,15 +276,17 @@ internal object PanoramaGeometry {
      * Canvas extents of every view, from its border pixels only.
      *
      * AnyStitch splats every pixel to find the bounds. Projecting the border is
-     * all the bounds need, and it costs a few thousand points instead of a
-     * million per view, which matters on a phone.
+     * all the bounds need, and it costs far less than every pixel per view,
+     * which matters on a phone. Every border pixel is checked, because a view
+     * that crosses the longitude branch cut can jump between opposite canvas
+     * edges between two coarse samples.
      */
     fun canvasBounds(
         projection: PanoramaProjection,
         views: List<PanoView>,
         focal: Double,
         focalY: Double,
-        step: Int = 8,
+        step: Int = 1,
     ): PanoBounds {
         var left = Double.MAX_VALUE
         var top = Double.MAX_VALUE
@@ -254,18 +304,19 @@ internal object PanoramaGeometry {
             if (py < top) top = py
             if (py > bottom) bottom = py
         }
+        val stride = step.coerceAtLeast(1)
         for (view in views) {
             var u = 0
             while (u < view.width) {
                 sample(view, u.toDouble(), 0.0)
                 sample(view, u.toDouble(), (view.height - 1).toDouble())
-                u += step
+                u += stride
             }
             var v = 0
             while (v < view.height) {
                 sample(view, 0.0, v.toDouble())
                 sample(view, (view.width - 1).toDouble(), v.toDouble())
-                v += step
+                v += stride
             }
         }
         if (left > right) {
